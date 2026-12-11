@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "splash-control"
+version = "0.1.0"
+description = "A native companion for oMLX Splash policy control and diagnostics"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+omlx-splash = "splash_control.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
