@@ -93,6 +93,23 @@ class ResolverPolicyTests(unittest.TestCase):
         self.assertIn("--ple-memory", resolved.argument_additions)
         self.assertEqual(resolved.expert.memory_fit, "unknown")
 
+    def test_unsupported_capability_reports_not_applicable_not_migration(self):
+        resolved = resolve_policy(
+            model_id="Dense-test",
+            metadata=metadata(moe="unsupported", ple="unsupported"),
+            model_settings={
+                "external_engine": "splash",
+                "qwen4_ple_ssd_offload": False,
+                "moe_expert_offload_enabled": False,
+            },
+        )
+
+        self.assertEqual(resolved.expert.effective, "not_applicable")
+        self.assertEqual(resolved.ple.effective, "not_applicable")
+        self.assertNotIn("migration_opt_in_required_expert", resolved.reason_codes)
+        self.assertNotIn("migration_opt_in_required_ple", resolved.reason_codes)
+        self.assertEqual(resolved.argument_additions, ())
+
     def test_explicit_ple_on_non_ple_model_is_ignored_clearly(self):
         resolved = resolve_policy(
             model_id="Dense-test",
@@ -106,20 +123,22 @@ class ResolverPolicyTests(unittest.TestCase):
         self.assertIn("expert_not_applicable", resolved.reason_codes)
 
     def test_explicit_unknown_capability_fails_closed(self):
+        unknown_metadata = metadata(moe="unknown", ple="unknown")
         with self.assertRaises(ResolutionError) as caught:
             resolve_policy(
                 model_id="Future-test",
-                metadata=metadata(moe="unknown", ple="unknown"),
+                metadata=unknown_metadata,
                 model_settings={"external_engine": "splash"},
                 overrides={"expert_memory": "70%"},
             )
         self.assertEqual(caught.exception.code, "expert_capability_unknown")
 
     def test_upstream_memory_flag_is_authoritative(self):
+        supported_metadata = metadata()
         with self.assertRaises(ResolutionError) as caught:
             resolve_policy(
                 model_id="Qwen4-test",
-                metadata=metadata(),
+                metadata=supported_metadata,
                 model_settings={"external_engine": "splash"},
                 overrides={"expert_memory": "70%"},
                 upstream_argv=["splash", "serve", "--expert-memory", "12G"],

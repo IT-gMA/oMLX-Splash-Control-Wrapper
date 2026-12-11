@@ -105,6 +105,76 @@ def resolve_file_settings(
     return effective, "omlx_profile", active_name
 
 
+def _catalog_identity(row: Mapping[str, Any]) -> tuple[str, Path]:
+    model_id = row.get("id")
+    path_value = row.get("model_path")
+    if not isinstance(model_id, str) or not model_id:
+        raise CatalogError("oMLX discovery model row has no exact model ID")
+    if not isinstance(path_value, str) or not path_value:
+        raise CatalogError(f"oMLX discovery model has no path: {model_id}")
+    # Do not require the directory to exist here: live discovery can list
+    # stale rows (e.g. removed utility models). Existence is enforced when
+    # a checkpoint is actually inspected, so one stale row must not fail
+    # the entire catalog.
+    return model_id, Path(path_value).expanduser().resolve()
+
+
+def _catalog_settings(
+    row: Mapping[str, Any],
+    model_id: str,
+    settings_document: Mapping[str, Any] | None,
+    profiles_document: Mapping[str, Any] | None,
+) -> tuple[dict[str, Any], str, str | None]:
+    row_settings = row.get("settings")
+    if isinstance(row_settings, Mapping):
+        settings: dict[str, Any] = dict(row_settings)
+        source = "omlx_discovery"
+        active_name = settings.get("active_profile_name")
+    elif settings_document is not None:
+        try:
+            settings, source, active_name = resolve_file_settings(
+                model_id, settings_document, profiles_document
+            )
+        except CatalogError:
+            # Discovery can list cache-only rows with no saved settings
+            # (e.g. HF-cache draft models). Keep the row discoverable with
+            # empty settings instead of failing the entire live catalog;
+            # policy resolution then treats engine/settings as unknown.
+            settings, source, active_name = {}, "omlx_unavailable", None
+    else:
+        settings, source, active_name = {}, "omlx_unavailable", None
+    if active_name is not None and not isinstance(active_name, str):
+        raise CatalogError(f"active profile name is invalid for model: {model_id}")
+    return settings, source, active_name
+
+
+def _catalog_entry(
+    row: Mapping[str, Any],
+    settings_document: Mapping[str, Any] | None,
+    profiles_document: Mapping[str, Any] | None,
+) -> ModelCatalogEntry:
+    model_id, model_path = _catalog_identity(row)
+    settings, source, active_name = _catalog_settings(
+        row, model_id, settings_document, profiles_document
+    )
+    return ModelCatalogEntry(
+        model_id=model_id,
+        model_path=model_path,
+        display_name=str(row.get("display_name") or model_id),
+        model_format=(str(row["model_format"]) if row.get("model_format") is not None else None),
+        config_model_type=(
+            str(row["config_model_type"])
+            if row.get("config_model_type") is not None
+            else None
+        ),
+        loaded=bool(row.get("loaded", False)),
+        is_loading=bool(row.get("is_loading", False)),
+        settings=settings,
+        settings_source=source,
+        active_profile_name=active_name,
+    )
+
+
 def parse_catalog_document(
     document: Mapping[str, Any],
     *,
@@ -118,50 +188,12 @@ def parse_catalog_document(
     for row in rows:
         if not isinstance(row, Mapping):
             raise CatalogError("oMLX discovery model row must be an object")
-        model_id = row.get("id")
-        path_value = row.get("model_path")
-        if not isinstance(model_id, str) or not model_id:
-            raise CatalogError("oMLX discovery model row has no exact model ID")
-        if model_id in catalog:
-            raise CatalogError(f"oMLX discovery contains duplicate model ID: {model_id}")
-        if not isinstance(path_value, str) or not path_value:
-            raise CatalogError(f"oMLX discovery model has no path: {model_id}")
-        model_path = Path(path_value).expanduser().resolve()
-        if not model_path.is_dir():
-            raise CatalogError(f"oMLX discovery model path does not exist: {model_id}")
-
-        row_settings = row.get("settings")
-        if isinstance(row_settings, Mapping):
-            settings = dict(row_settings)
-            source = "omlx_discovery"
-            active_name = settings.get("active_profile_name")
-        elif settings_document is not None:
-            settings, source, active_name = resolve_file_settings(
-                model_id, settings_document, profiles_document
+        entry = _catalog_entry(row, settings_document, profiles_document)
+        if entry.model_id in catalog:
+            raise CatalogError(
+                f"oMLX discovery contains duplicate model ID: {entry.model_id}"
             )
-        else:
-            settings = {}
-            source = "omlx_unavailable"
-            active_name = None
-        if active_name is not None and not isinstance(active_name, str):
-            raise CatalogError(f"active profile name is invalid for model: {model_id}")
-
-        catalog[model_id] = ModelCatalogEntry(
-            model_id=model_id,
-            model_path=model_path,
-            display_name=str(row.get("display_name") or model_id),
-            model_format=(str(row["model_format"]) if row.get("model_format") is not None else None),
-            config_model_type=(
-                str(row["config_model_type"])
-                if row.get("config_model_type") is not None
-                else None
-            ),
-            loaded=bool(row.get("loaded", False)),
-            is_loading=bool(row.get("is_loading", False)),
-            settings=settings,
-            settings_source=source,
-            active_profile_name=active_name,
-        )
+        catalog[entry.model_id] = entry
     return catalog
 
 

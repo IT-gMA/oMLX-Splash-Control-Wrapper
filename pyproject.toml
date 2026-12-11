@@ -11,6 +11,8 @@ dependencies = []
 
 [project.scripts]
 omlx-splash = "splash_control.cli:main"
+omlx-splash-wrapper = "splash_control.wrapper:main"
+omlx-splash-dispatch = "splash_control.dispatcher:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

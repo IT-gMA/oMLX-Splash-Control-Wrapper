@@ -1,0 +1,101 @@
+# Splash Control user guide
+
+Splash Control is a native macOS companion for oMLX's Splash external engine.
+It does not replace oMLX, start a second inference server, or change the
+public oMLX endpoint. It resolves PLE (N-gram table) and routed-expert memory
+policy, then hands the verified flags to the official oMLX → Splash lifecycle.
+
+Tested pair: oMLX `0.8.6rc1` + Splash `1.8.0` on Apple Silicon macOS.
+Companion version: `0.1.0`.
+
+## Main window
+
+- **Sidebar** — searchable model library grouped into Splash models and other
+  engines. Exact oMLX model IDs are shown; display names are never used as
+  identity. Native/other-engine models are read-only.
+- **Overview** — exact ID, engine, format, architecture, checkpoint path,
+  capability evidence (routed experts / PLE table), and exact byte counts from
+  bounded checkpoint-header inspection.
+- **Memory** — per-field policy controls (below) plus a resolved preview.
+- **Runtime** — read-only oMLX status JSON, refreshed every 5 seconds only
+  while the tab is visible. Missing metrics stay “unknown”, never zero.
+- **Launch CLI** — the resolved `omlx-splash serve` command as separate argv
+  values (no shell interpolation), with copy and dry-run actions.
+- **Integration** — local doctor checks and model refresh. Upstream release
+  checking is a separate explicit CLI action (`omlx-splash update --check`).
+
+The app is read-only at launch. It never auto-loads a model. **Load** asks for
+confirmation and requests the official oMLX load route; it is disabled for
+non-Splash, already-loaded, or loading models.
+
+## Memory policy
+
+Percent means **resident**, not offloaded.
+
+### Routed experts (MoE)
+
+- **Inherit** — use the effective oMLX per-model setting. A stored native
+  `false` is *not* silently activated: it was inert under Splash, so the
+  companion requires per-model opt-in (`inherit_approved`) before resolving
+  it to fully resident. Until then the model passes through unchanged with a
+  migration warning.
+- **Percentage (5–95%)** — that fraction of the *actual routed-expert tensor
+  bytes* stays resident; the rest streams from SSD. The denominator is the
+  sum of routed-expert tensor extents (weights, scales, biases, global
+  scales), never total checkpoint size.
+- **Fixed size** — binary units (`G`/`GiB` = 2³⁰, `M`/`MiB` = 2²⁰) or decimal
+  (`GB` = 10⁹) are accepted and never conflated. A fixed request **strictly
+  above 95%** of routed-expert bytes resolves to fully resident (`off`) only
+  after a memory-fit check; exactly 95% stays streaming.
+- **Auto** — delegate to Splash (`--expert-memory auto`).
+- **All resident** — `--expert-memory off`. Live loads are blocked until
+  memory fit is verified.
+
+### N-gram table (PLE)
+
+- **Inherit / Enabled** — the entire supported table is SSD-backed with an
+  automatic in-memory row cache (`--ple-memory auto`). This is not zero RAM:
+  the row cache, working buffers, and macOS file cache still use memory.
+- **Disabled** — fully resident table (`--ple-memory off`), subject to fit.
+- Models without a verified PLE table never receive PLE flags. Unknown
+  capability fails closed: no flag is invented.
+
+Expert and PLE policies are independent. If a future oMLX forwards either
+flag itself, the upstream value wins for that field and the companion never
+duplicates it.
+
+## Precedence
+
+Protected upstream arguments → explicit session override (CLI/GUI) → saved
+companion model override → effective oMLX model/profile settings → global
+Splash values already in the actual launch argv → Splash defaults.
+
+Saved companion preferences live in `~/.omlx/splash-control/config.json`
+(owner-only). They never rewrite oMLX's own settings files. **Save** applies
+on next load only; changing policy for a loaded model requires an explicit
+unload/reload through oMLX.
+
+## Dry run first
+
+Always preview before a live load:
+
+```sh
+omlx-splash serve --model Qwen4-35B-A3B-oQ4e-mtp --dry-run --json
+omlx-splash inspect --model Qwen4-35B-A3B-oQ4e-mtp --json
+omlx-splash status --json
+omlx-splash doctor --json
+```
+
+Dry run reads checkpoint headers and settings only. It writes no state and
+loads nothing.
+
+## What the app cannot do
+
+- It cannot raise oMLX's memory reservation or recover a context cap oMLX
+  already removed. Requested, forwarded, planned, and advertised context are
+  reported separately; a silent shrink is a stop-and-decide condition.
+- It cannot add controls to the official oMLX dashboard. Native Memory Saving
+  controls remain greyed out while an external engine serves the model —
+  that is expected; Splash Control owns those controls instead.
+- Header math estimates resident bytes. Achieved residency, hit rates, and
+  context come from Splash runtime status/logs, not from the preview.

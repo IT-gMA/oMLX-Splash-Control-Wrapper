@@ -102,6 +102,44 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(catalog["Exact Model"].model_path, root.resolve())
             self.assertTrue(catalog["Exact Model"].loaded)
 
+    def test_discovery_row_without_saved_settings_stays_discoverable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            catalog = parse_catalog_document(
+                {
+                    "models": [
+                        {
+                            "id": "Cache Only Model",
+                            "model_path": str(root),
+                            "settings": None,
+                        }
+                    ]
+                },
+                settings_document={"version": 3, "models": {}},
+                profiles_document={"profiles": {}},
+            )
+
+            entry = catalog["Cache Only Model"]
+            self.assertEqual(entry.settings, {})
+            self.assertEqual(entry.settings_source, "omlx_unavailable")
+
+    def test_discovery_row_with_missing_path_stays_discoverable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            missing = Path(temporary) / "Removed Model"
+            catalog = parse_catalog_document(
+                {
+                    "models": [
+                        {
+                            "id": "Removed Model",
+                            "model_path": str(missing),
+                            "settings": {},
+                        }
+                    ]
+                }
+            )
+
+            self.assertEqual(catalog["Removed Model"].model_path, missing.resolve())
+
     def test_rejects_duplicate_discovery_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

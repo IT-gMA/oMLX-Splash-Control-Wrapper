@@ -198,6 +198,63 @@ def _not_applicable_feature(capability: str, reason: str, code: str) -> FeatureR
     )
 
 
+def _upstream_ple_resolution(
+    metadata: CheckpointMetadata,
+    selected: Any,
+    upstream_value: str,
+    explicit: bool,
+) -> FeatureResolution:
+    if explicit:
+        candidate = "auto" if selected in (True, "on", "auto") else "off"
+        if candidate != upstream_value:
+            raise ResolutionError(
+                "ple_upstream_conflict",
+                "explicit PLE policy conflicts with upstream argv",
+            )
+    fully_resident = upstream_value == "off"
+    return FeatureResolution(
+        capability=metadata.ple.state,
+        requested=upstream_value,
+        effective=upstream_value,
+        source="upstream_argv",
+        resident_bytes=metadata.ple_table_bytes if fully_resident else None,
+        nonresident_bytes=0 if fully_resident else None,
+        memory_fit="unknown" if fully_resident else "managed",
+    )
+
+
+def _inherited_ple_request(
+    capability: str,
+    model_settings: Mapping[str, Any],
+    companion_model: Mapping[str, Any],
+) -> tuple[str, str] | FeatureResolution:
+    inherited = model_settings.get("qwen4_ple_ssd_offload", _MISSING)
+    if inherited is _MISSING:
+        return "on", "omlx_model"
+    if inherited is True:
+        return "on", "omlx_model"
+    if inherited is not True and inherited is not False:
+        raise ResolutionError("ple_setting_invalid", "qwen4_ple_ssd_offload must be bool")
+    if companion_model.get("inherit_approved") is True:
+        return "off", "omlx_model"
+    return FeatureResolution(
+        capability=capability,
+        requested="off",
+        effective="upstream_default",
+        source="migration_guard",
+        warnings=("Inherited false PLE setting was not activated without per-model approval.",),
+        reason_codes=("migration_opt_in_required_ple",),
+    )
+
+
+def _normalize_ple_request(requested: Any) -> str:
+    if isinstance(requested, bool):
+        requested = "on" if requested else "off"
+    if not isinstance(requested, str) or requested.lower() not in {"on", "auto", "off"}:
+        raise ResolutionError("ple_policy_invalid", f"invalid PLE policy: {requested!r}")
+    return requested.lower()
+
+
 def _resolve_ple_feature(
     metadata: CheckpointMetadata,
     model_settings: Mapping[str, Any],
@@ -209,51 +266,7 @@ def _resolve_ple_feature(
 ) -> FeatureResolution:
     capability = metadata.ple.state
     if upstream_value is not None:
-        if explicit:
-            candidate = "auto" if selected in (True, "on", "auto") else "off"
-            if candidate != upstream_value:
-                raise ResolutionError("ple_upstream_conflict", "explicit PLE policy conflicts with upstream argv")
-        return FeatureResolution(
-            capability=capability,
-            requested=upstream_value,
-            effective=upstream_value,
-            source="upstream_argv",
-            arguments=(),
-            resident_bytes=metadata.ple_table_bytes if upstream_value == "off" else None,
-            nonresident_bytes=0 if upstream_value == "off" else None,
-            memory_fit="unknown" if upstream_value == "off" else "managed",
-        )
-
-    if selected is _MISSING:
-        if "qwen4_ple_ssd_offload" not in model_settings:
-            requested, source = "on", "omlx_model"
-        else:
-            inherited = model_settings["qwen4_ple_ssd_offload"]
-            if inherited is True:
-                requested, source = "on", "omlx_model"
-            elif inherited is False and companion_model.get("inherit_approved") is True:
-                requested, source = "off", "omlx_model"
-            elif inherited is False:
-                return FeatureResolution(
-                    capability=capability,
-                    requested="off",
-                    effective="upstream_default",
-                    source="migration_guard",
-                    warnings=(
-                        "Inherited false PLE setting was not activated without per-model approval.",
-                    ),
-                    reason_codes=("migration_opt_in_required_ple",),
-                )
-            else:
-                raise ResolutionError("ple_setting_invalid", "qwen4_ple_ssd_offload must be bool")
-    else:
-        requested, source = selected, selected_source or "companion"
-
-    if isinstance(requested, bool):
-        requested = "on" if requested else "off"
-    if not isinstance(requested, str) or requested.lower() not in {"on", "auto", "off"}:
-        raise ResolutionError("ple_policy_invalid", f"invalid PLE policy: {requested!r}")
-    requested = requested.lower()
+        return _upstream_ple_resolution(metadata, selected, upstream_value, explicit)
 
     if capability == "unsupported":
         return _not_applicable_feature(
@@ -261,9 +274,21 @@ def _resolve_ple_feature(
             "PLE policy is not applicable to this confirmed checkpoint.",
             "ple_not_applicable",
         )
+
+    request: tuple[Any, str] | FeatureResolution
+    if selected is _MISSING:
+        request = _inherited_ple_request(capability, model_settings, companion_model)
+        if isinstance(request, FeatureResolution):
+            return request
+    else:
+        request = selected, selected_source or "companion"
+    requested = _normalize_ple_request(request[0])
+    source = request[1]
     if capability == "unknown":
         if explicit:
-            raise ResolutionError("ple_capability_unknown", "PLE capability is unknown for this checkpoint")
+            raise ResolutionError(
+                "ple_capability_unknown", "PLE capability is unknown for this checkpoint"
+            )
         return FeatureResolution(
             capability=capability,
             requested=requested,
@@ -274,15 +299,16 @@ def _resolve_ple_feature(
         )
 
     effective = "auto" if requested in {"on", "auto"} else "off"
+    fully_resident = effective == "off"
     return FeatureResolution(
         capability=capability,
         requested=requested,
         effective=effective,
         source=source,
         arguments=("--ple-memory", effective),
-        resident_bytes=metadata.ple_table_bytes if effective == "off" else None,
-        nonresident_bytes=0 if effective == "off" else None,
-        memory_fit="unknown" if effective == "off" else "managed",
+        resident_bytes=metadata.ple_table_bytes if fully_resident else None,
+        nonresident_bytes=0 if fully_resident else None,
+        memory_fit="unknown" if fully_resident else "managed",
     )
 
 
@@ -307,7 +333,7 @@ def _resolve_expert_request(
             str(resident),
         )
     resident = int(parsed)
-    effective, resolved = resolve_expert_memory(resident, expert_bytes)
+    effective, _ = resolve_expert_memory(resident, expert_bytes)
     if effective == "off":
         return "off", expert_bytes, 0, "100", 10000, "off"
     basis_points = resident * 10000 // expert_bytes
@@ -322,6 +348,112 @@ def _resolve_expert_request(
     )
 
 
+def _upstream_expert_values(
+    metadata: CheckpointMetadata,
+    upstream_value: str,
+) -> tuple[str, int | None, int | None] | None:
+    lowered = upstream_value.lower()
+    if lowered == "auto":
+        return "auto", None, None
+    if lowered == "off":
+        return "off", metadata.routed_expert_bytes, 0
+    if metadata.routed_expert_bytes is None:
+        return None
+    try:
+        kind, parsed = parse_residency(upstream_value)
+        if kind != "bytes":
+            raise ValueError("upstream expert-memory must be an exact byte value")
+        effective, resident = resolve_expert_memory(
+            int(parsed), metadata.routed_expert_bytes
+        )
+        if effective == "off":
+            return "off", metadata.routed_expert_bytes, 0
+        return "stream", resident, metadata.routed_expert_bytes - int(resident or 0)
+    except ValueError as exc:
+        raise ResolutionError("expert_upstream_invalid", str(exc)) from exc
+
+
+def _upstream_expert_resolution(
+    metadata: CheckpointMetadata,
+    upstream_value: str,
+    explicit: bool,
+) -> FeatureResolution:
+    if explicit:
+        raise ResolutionError(
+            "expert_upstream_conflict",
+            "explicit expert policy conflicts with upstream argv",
+        )
+    capability = metadata.moe.state
+    if capability == "unknown":
+        return FeatureResolution(
+            capability=capability,
+            requested=upstream_value,
+            effective="upstream",
+            source="upstream_argv",
+            warnings=("Upstream owns the expert-memory flag, but capability is unknown.",),
+            reason_codes=("expert_capability_unknown",),
+        )
+    values = _upstream_expert_values(metadata, upstream_value)
+    if values is None:
+        return FeatureResolution(
+            capability=capability,
+            requested=upstream_value,
+            effective="upstream",
+            source="upstream_argv",
+        )
+    effective, resident, nonresident = values
+    return FeatureResolution(
+        capability=capability,
+        requested=upstream_value,
+        effective=effective,
+        source="upstream_argv",
+        resident_bytes=resident,
+        nonresident_bytes=nonresident,
+        memory_fit="unknown" if effective == "off" else "managed",
+    )
+
+
+def _inherited_expert_request(
+    capability: str,
+    model_settings: Mapping[str, Any],
+    companion_model: Mapping[str, Any],
+) -> tuple[str, str] | FeatureResolution:
+    inherited = model_settings.get("moe_expert_offload_enabled", _MISSING)
+    if inherited is _MISSING:
+        return "auto", "omlx_model"
+    if inherited is not True and inherited is not False:
+        raise ResolutionError(
+            "expert_setting_invalid", "moe_expert_offload_enabled must be bool"
+        )
+    if inherited is False:
+        if companion_model.get("inherit_approved") is True:
+            return "off", "omlx_model"
+        return FeatureResolution(
+            capability=capability,
+            requested="off",
+            effective="upstream_default",
+            source="migration_guard",
+            warnings=(
+                "Inherited false MoE setting was not activated without per-model approval.",
+            ),
+            reason_codes=("migration_opt_in_required_expert",),
+        )
+
+    fraction = model_settings.get("moe_expert_offload_resident_fraction")
+    if fraction is None:
+        return "auto", "omlx_model"
+    try:
+        percent = Decimal(str(fraction)) * Decimal(100)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ResolutionError("expert_fraction_invalid", "invalid resident fraction") from exc
+    if not Decimal(5) <= percent <= Decimal(95):
+        raise ResolutionError(
+            "expert_fraction_invalid",
+            "oMLX resident fraction must map to 5% through 95%",
+        )
+    return f"{_percent_text(percent)}%", "omlx_model"
+
+
 def _resolve_expert_feature(
     metadata: CheckpointMetadata,
     model_settings: Mapping[str, Any],
@@ -333,85 +465,7 @@ def _resolve_expert_feature(
 ) -> FeatureResolution:
     capability = metadata.moe.state
     if upstream_value is not None:
-        if explicit:
-            raise ResolutionError("expert_upstream_conflict", "explicit expert policy conflicts with upstream argv")
-        if capability == "unknown":
-            return FeatureResolution(
-                capability=capability,
-                requested=upstream_value,
-                effective="upstream",
-                source="upstream_argv",
-                warnings=("Upstream owns the expert-memory flag, but capability is unknown.",),
-                reason_codes=("expert_capability_unknown",),
-            )
-        if upstream_value.lower() == "auto":
-            effective, resident, nonresident = "auto", None, None
-        elif upstream_value.lower() == "off":
-            effective, resident, nonresident = "off", metadata.routed_expert_bytes, 0
-        else:
-            if metadata.routed_expert_bytes is None:
-                return FeatureResolution(
-                    capability=capability,
-                    requested=upstream_value,
-                    effective="upstream",
-                    source="upstream_argv",
-                )
-            try:
-                _, parsed = parse_residency(upstream_value)
-                effective, resident = resolve_expert_memory(int(parsed), metadata.routed_expert_bytes)
-                nonresident = None if effective == "off" else metadata.routed_expert_bytes - int(resident or 0)
-                if effective == "off":
-                    resident = metadata.routed_expert_bytes
-                    nonresident = 0
-            except ValueError as exc:
-                raise ResolutionError("expert_upstream_invalid", str(exc)) from exc
-        return FeatureResolution(
-            capability=capability,
-            requested=upstream_value,
-            effective=effective,
-            source="upstream_argv",
-            resident_bytes=resident,
-            nonresident_bytes=nonresident,
-            memory_fit="unknown" if effective == "off" else "managed",
-        )
-
-    if selected is _MISSING:
-        if "moe_expert_offload_enabled" not in model_settings:
-            requested, source = "auto", "omlx_model"
-        else:
-            inherited = model_settings["moe_expert_offload_enabled"]
-            if inherited is True:
-                fraction = model_settings.get("moe_expert_offload_resident_fraction")
-                if fraction is None:
-                    requested, source = "auto", "omlx_model"
-                else:
-                    try:
-                        percent = Decimal(str(fraction)) * Decimal(100)
-                    except InvalidOperation as exc:
-                        raise ResolutionError("expert_fraction_invalid", "invalid resident fraction") from exc
-                    if not Decimal(5) <= percent <= Decimal(95):
-                        raise ResolutionError(
-                            "expert_fraction_invalid",
-                            "oMLX resident fraction must map to 5% through 95%",
-                        )
-                    requested, source = f"{_percent_text(percent)}%", "omlx_model"
-            elif inherited is False and companion_model.get("inherit_approved") is True:
-                requested, source = "off", "omlx_model"
-            elif inherited is False:
-                return FeatureResolution(
-                    capability=capability,
-                    requested="off",
-                    effective="upstream_default",
-                    source="migration_guard",
-                    warnings=(
-                        "Inherited false MoE setting was not activated without per-model approval.",
-                    ),
-                    reason_codes=("migration_opt_in_required_expert",),
-                )
-            else:
-                raise ResolutionError("expert_setting_invalid", "moe_expert_offload_enabled must be bool")
-    else:
-        requested, source = selected, selected_source or "companion"
+        return _upstream_expert_resolution(metadata, upstream_value, explicit)
 
     if capability == "unsupported":
         return _not_applicable_feature(
@@ -419,9 +473,20 @@ def _resolve_expert_feature(
             "MoE expert streaming is not applicable to this confirmed checkpoint.",
             "expert_not_applicable",
         )
+
+    request: tuple[Any, str] | FeatureResolution
+    if selected is _MISSING:
+        request = _inherited_expert_request(capability, model_settings, companion_model)
+        if isinstance(request, FeatureResolution):
+            return request
+    else:
+        request = selected, selected_source or "companion"
+    requested, source = request
     if capability == "unknown":
         if explicit:
-            raise ResolutionError("expert_capability_unknown", "routed-expert capability is unknown")
+            raise ResolutionError(
+                "expert_capability_unknown", "routed-expert capability is unknown"
+            )
         return FeatureResolution(
             capability=capability,
             requested=str(requested),
@@ -436,23 +501,16 @@ def _resolve_expert_feature(
         raise ResolutionError("expert_policy_invalid", f"invalid expert policy: {requested!r}")
 
     try:
-        (
-            effective,
-            resident,
-            nonresident,
-            percent,
-            basis_points,
-            argument_value,
-        ) = _resolve_expert_request(requested, metadata.routed_expert_bytes)
+        resolution = _resolve_expert_request(requested, metadata.routed_expert_bytes)
     except ValueError as exc:
         raise ResolutionError("expert_policy_invalid", str(exc)) from exc
-    arguments = ("--expert-memory", argument_value)
+    effective, resident, nonresident, percent, basis_points, argument_value = resolution
     return FeatureResolution(
         capability=capability,
         requested=requested,
         effective=effective,
         source=source,
-        arguments=arguments,
+        arguments=("--expert-memory", argument_value),
         resident_bytes=resident,
         nonresident_bytes=nonresident,
         resident_percent=percent,

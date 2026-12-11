@@ -1,0 +1,112 @@
+import Foundation
+
+struct CoreCommand: Equatable, Sendable {
+    let arguments: [String]
+
+    static func status() -> CoreCommand {
+        CoreCommand(arguments: ["status", "--json"])
+    }
+
+    static func inspect(model: String) -> CoreCommand {
+        CoreCommand(arguments: ["inspect", "--model", model, "--json"])
+    }
+
+    static func dryRun(model: String, expert: String?, ple: String?) -> CoreCommand {
+        var arguments = ["serve", "--model", model, "--dry-run", "--json"]
+        if let expert {
+            arguments += ["--moe-ssd-offload", expert]
+        }
+        if ple == "on" {
+            arguments.append("--ple-ssd-offload")
+        } else if ple == "off" {
+            arguments.append("--no-ple-ssd-offload")
+        }
+        return CoreCommand(arguments: arguments)
+    }
+
+    static func load(model: String, expert: String?, ple: String?) -> CoreCommand {
+        let dry = dryRun(model: model, expert: expert, ple: ple)
+        return CoreCommand(arguments: dry.arguments.filter { $0 != "--dry-run" })
+    }
+
+    static func doctor() -> CoreCommand {
+        CoreCommand(arguments: ["doctor", "--json"])
+    }
+}
+
+struct CoreBridge: Sendable {
+    let executableURL: URL
+
+    static func locate() throws -> CoreBridge {
+        let environment = ProcessInfo.processInfo.environment
+        if let value = environment["SPLASH_CONTROL_CLI"], !value.isEmpty {
+            return CoreBridge(executableURL: URL(fileURLWithPath: value))
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let installed = home
+            .appendingPathComponent(".omlx/splash-control/bin/omlx-splash")
+        if FileManager.default.isExecutableFile(atPath: installed.path) {
+            return CoreBridge(executableURL: installed)
+        }
+        throw BridgeError.executableUnavailable
+    }
+
+    func run(_ command: CoreCommand) async throws -> [String: Any] {
+        let data = try await execute(command.arguments)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw BridgeError.invalidJSON
+        }
+        return object
+    }
+
+    func commandText(_ command: CoreCommand) -> String {
+        ([executableURL.path] + command.arguments)
+            .map { argument in
+                argument.contains(" ") ? "'\(argument)'" : argument
+            }
+            .joined(separator: " ")
+    }
+
+    private func execute(_ arguments: [String]) async throws -> Data {
+        let executableURL = self.executableURL
+        return try await Task.detached(priority: .userInitiated) {
+            guard FileManager.default.isExecutableFile(atPath: executableURL.path) else {
+                throw BridgeError.executableUnavailable
+            }
+            let process = Process()
+            let stdout = Pipe()
+            let stderr = Pipe()
+            process.executableURL = executableURL
+            process.arguments = arguments
+            process.standardOutput = stdout
+            process.standardError = stderr
+            process.standardInput = FileHandle.nullDevice
+            try process.run()
+            let output = stdout.fileHandleForReading.readDataToEndOfFile()
+            let error = stderr.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                let message = String(data: error, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw BridgeError.commandFailed(process.terminationStatus, message ?? "Command failed.")
+            }
+            return output
+        }.value
+    }
+}
+
+enum BridgeError: Error, LocalizedError {
+    case executableUnavailable
+    case invalidJSON
+    case commandFailed(Int32, String)
+
+    var errorDescription: String? {
+        switch self {
+        case .executableUnavailable:
+            return "The installed omlx-splash CLI is unavailable."
+        case .invalidJSON:
+            return "The Splash Control CLI returned invalid JSON."
+        case let .commandFailed(_, message):
+            return message
+        }
+    }
+}

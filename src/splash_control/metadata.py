@@ -90,6 +90,8 @@ MAX_GGUF_STRING_BYTES = 64 * 1024 * 1024
 MAX_GGUF_ARRAY_COUNT = 1 << 26
 MAX_GGUF_TENSOR_COUNT = 1 << 20
 MAX_GGUF_DIMENSIONS = 8
+_SAFETENSORS_SINGLE = "model.safetensors"
+_GGUF_UNKNOWN_PREFIX = "GGUF_UNKNOWN:"
 
 
 class MetadataError(ValueError):
@@ -255,7 +257,7 @@ def _parse_tensor(
 
 def _checkpoint_file_names(root: Path) -> tuple[dict[str, str], bytes, int] | None:
     index_path = root / "model.safetensors.index.json"
-    single_path = root / "model.safetensors"
+    single_path = root / _SAFETENSORS_SINGLE
     if index_path.is_file():
         index, raw = _read_json(index_path, MAX_INDEX_BYTES, "safetensors index")
         weight_map = index.get("weight_map")
@@ -285,11 +287,10 @@ def _is_routed_expert_tensor(architecture: str | None, name: str) -> bool:
     return False
 
 
-def _feature_capabilities(
-    architecture: str | None,
-    tensors: dict[str, TensorInfo],
-) -> tuple[Capability, Capability, int | None, int | None, int | None, int | None]:
-    expert_records = [
+def _expert_records(
+    architecture: str | None, tensors: dict[str, TensorInfo]
+) -> list[TensorInfo]:
+    return [
         tensor
         for tensor in tensors.values()
         if _is_routed_expert_tensor(architecture, tensor.name)
@@ -298,63 +299,79 @@ def _feature_capabilities(
             and _GGUF_ROUTED_EXPERT.match(tensor.name) is not None
         )
     ]
-    ple_records = [
+
+
+def _ple_records(
+    architecture: str | None, tensors: dict[str, TensorInfo]
+) -> list[TensorInfo]:
+    if architecture not in _KNOWN_PLE_TYPES:
+        return []
+    return [
         tensor
         for tensor in tensors.values()
-        if architecture in _KNOWN_PLE_TYPES
-        and (
-            ".ngram_embedding." in tensor.name
-            or tensor.name == "per_layer_token_embd.weight"
-        )
+        if ".ngram_embedding." in tensor.name
+        or tensor.name == "per_layer_token_embd.weight"
     ]
-    unknown_expert_types = any(record.dtype.startswith("GGUF_UNKNOWN:") for record in expert_records)
-    unknown_ple_types = any(record.dtype.startswith("GGUF_UNKNOWN:") for record in ple_records)
-    expert_bytes = (
-        sum(record.byte_length for record in expert_records)
-        if expert_records and not unknown_expert_types
-        else None
+
+
+def _verified_bytes(records: list[TensorInfo]) -> int | None:
+    if not records or any(
+        record.dtype.startswith(_GGUF_UNKNOWN_PREFIX) for record in records
+    ):
+        return None
+    return sum(record.byte_length for record in records)
+
+
+def _moe_capability(
+    architecture: str | None, records: list[TensorInfo]
+) -> Capability:
+    if architecture in _KNOWN_DENSE_TYPES:
+        return Capability("unsupported", "dense architecture has no routed-expert store")
+    if architecture not in _KNOWN_MOE_TYPES:
+        return Capability("unknown", "architecture mapping is not verified")
+    if any(record.dtype.startswith(_GGUF_UNKNOWN_PREFIX) for record in records):
+        return Capability("unknown", "routed-expert GGUF quantization type is not verified")
+    if not records:
+        return Capability("unsupported", "checkpoint has no recognized routed-expert tensors")
+    return Capability(
+        "supported",
+        "routed-expert tensors were found in the verified checkpoint layout",
+        tuple(record.name for record in records[:3]),
     )
-    ple_bytes = (
-        sum(record.byte_length for record in ple_records)
-        if ple_records and not unknown_ple_types
-        else None
+
+
+def _ple_capability(architecture: str | None, records: list[TensorInfo]) -> Capability:
+    if architecture in _KNOWN_DENSE_TYPES or architecture in _KNOWN_MOE_TYPES - _KNOWN_PLE_TYPES:
+        return Capability(
+            "unsupported", "architecture does not have the supported PLE table"
+        )
+    if architecture not in _KNOWN_PLE_TYPES:
+        return Capability("unknown", "architecture mapping is not verified")
+    if any(record.dtype.startswith(_GGUF_UNKNOWN_PREFIX) for record in records):
+        return Capability("unknown", "PLE GGUF quantization type is not verified")
+    if not records:
+        return Capability("unsupported", "checkpoint has no recognized PLE table")
+    return Capability(
+        "supported",
+        "PLE n-gram table tensors were found in the verified checkpoint layout",
+        tuple(record.name for record in records[:3]),
     )
 
-    if architecture in _KNOWN_MOE_TYPES and unknown_expert_types:
-        moe = Capability("unknown", "routed-expert GGUF quantization type is not verified")
-    elif architecture in _KNOWN_MOE_TYPES:
-        moe = (
-            Capability(
-                "supported",
-                "routed-expert tensors were found in the verified checkpoint layout",
-                tuple(record.name for record in expert_records[:3]),
-            )
-            if expert_records
-            else Capability("unsupported", "checkpoint has no recognized routed-expert tensors")
-        )
-    elif architecture in _KNOWN_DENSE_TYPES:
-        moe = Capability("unsupported", "dense architecture has no routed-expert store")
-    else:
-        moe = Capability("unknown", "architecture mapping is not verified")
 
-    if architecture in _KNOWN_PLE_TYPES and unknown_ple_types:
-        ple = Capability("unknown", "PLE GGUF quantization type is not verified")
-    elif architecture in _KNOWN_PLE_TYPES:
-        ple = (
-            Capability(
-                "supported",
-                "PLE n-gram table tensors were found in the verified checkpoint layout",
-                tuple(record.name for record in ple_records[:3]),
-            )
-            if ple_records
-            else Capability("unsupported", "checkpoint has no recognized PLE table")
-        )
-    elif architecture in _KNOWN_DENSE_TYPES or architecture in _KNOWN_MOE_TYPES - _KNOWN_PLE_TYPES:
-        ple = Capability("unsupported", "architecture does not have the supported PLE table")
-    else:
-        ple = Capability("unknown", "architecture mapping is not verified")
-
-    return moe, ple, expert_bytes, ple_bytes, len(expert_records), len(ple_records)
+def _feature_capabilities(
+    architecture: str | None,
+    tensors: dict[str, TensorInfo],
+) -> tuple[Capability, Capability, int | None, int | None, int | None, int | None]:
+    experts = _expert_records(architecture, tensors)
+    ple_tables = _ple_records(architecture, tensors)
+    return (
+        _moe_capability(architecture, experts),
+        _ple_capability(architecture, ple_tables),
+        _verified_bytes(experts),
+        _verified_bytes(ple_tables),
+        len(experts),
+        len(ple_tables),
+    )
 
 
 def inspect_safetensors(
@@ -372,7 +389,7 @@ def inspect_safetensors(
     if weight_map:
         shard_names = sorted(set(weight_map.values()))
     else:
-        shard_names = ["model.safetensors"]
+        shard_names = [_SAFETENSORS_SINGLE]
         header, _, _, _ = _read_safetensors_header(root, shard_names[0], max_header_bytes)
         weight_map = {
             name: shard_names[0]
@@ -476,35 +493,46 @@ class _GgufReader:
         return None
 
 
+def _validate_gguf_part(directory: Path, allowed_root: Path, name: Any) -> Path:
+    if not isinstance(name, str):
+        raise MetadataError("omlx_gguf part name must be a string")
+    lexical = Path(name)
+    if not name or lexical.is_absolute() or ".." in lexical.parts or "." in lexical.parts:
+        raise MetadataError(f"unsafe GGUF part path: {name!r}")
+    path = (directory / lexical).resolve()
+    try:
+        path.relative_to(allowed_root)
+    except ValueError as exc:
+        raise MetadataError(
+            f"GGUF part resolves outside its authorized model root: {name!r}"
+        ) from exc
+    if lexical.suffix.lower() != ".gguf" or not path.is_file():
+        raise MetadataError(f"invalid GGUF part: {name}")
+    return path
+
+
+def _gguf_source_paths(source: dict[str, Any]) -> list[Path]:
+    directory_value = source.get("directory")
+    parts = source.get("parts")
+    if not isinstance(directory_value, str) or not isinstance(parts, list) or not parts:
+        raise MetadataError("omlx_gguf source lacks parts or directory")
+    directory = Path(directory_value).expanduser().resolve()
+    if not directory.is_dir():
+        raise MetadataError(f"GGUF source directory does not exist: {directory}")
+    allowed_root = directory.parent.parent if directory.parent.name == "snapshots" else directory
+    paths = [
+        _validate_gguf_part(directory, allowed_root, name)
+        for name in parts
+    ]
+    if len(set(paths)) != len(paths):
+        raise MetadataError("omlx_gguf source contains duplicate parts")
+    return paths
+
+
 def _gguf_paths(root: Path, config: dict[str, Any]) -> list[Path]:
     source = config.get("omlx_gguf")
     if isinstance(source, dict):
-        directory_value = source.get("directory")
-        parts = source.get("parts")
-        if not isinstance(directory_value, str) or not isinstance(parts, list) or not parts:
-            raise MetadataError("omlx_gguf source lacks parts or directory")
-        directory = Path(directory_value).expanduser().resolve()
-        if not directory.is_dir():
-            raise MetadataError(f"GGUF source directory does not exist: {directory}")
-        allowed_root = directory.parent.parent if directory.parent.name == "snapshots" else directory
-        paths = []
-        for name in parts:
-            if not isinstance(name, str):
-                raise MetadataError("omlx_gguf part name must be a string")
-            lexical = Path(name)
-            if not name or lexical.is_absolute() or ".." in lexical.parts or "." in lexical.parts:
-                raise MetadataError(f"unsafe GGUF part path: {name!r}")
-            path = (directory / lexical).resolve()
-            try:
-                path.relative_to(allowed_root)
-            except ValueError as exc:
-                raise MetadataError(
-                    f"GGUF part resolves outside its authorized model root: {name!r}"
-                ) from exc
-            if lexical.suffix.lower() != ".gguf" or not path.is_file():
-                raise MetadataError(f"invalid GGUF part: {name}")
-            paths.append(path)
-        return paths
+        return _gguf_source_paths(source)
     paths = sorted(root.glob("*.gguf"))
     if paths:
         return paths
@@ -526,7 +554,53 @@ def _gguf_tensor_bytes(type_id: int, dimensions: tuple[int, ...]) -> tuple[str, 
     return name, element_count // block_values * block_bytes
 
 
-def _read_gguf_file(path: Path, max_header_bytes: int) -> tuple[dict[str, TensorInfo], bytes, int]:
+def _validated_alignment(value: Any) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value <= 0
+        or value > 1 << 30
+        or value & (value - 1)
+    ):
+        raise MetadataError("GGUF alignment must be a power of two")
+    return value
+
+
+def _read_gguf_metadata(reader: _GgufReader, count: int) -> int:
+    alignment = 32
+    keys: set[str] = set()
+    for _ in range(count):
+        key = reader.string()
+        if key in keys:
+            raise MetadataError(f"duplicate GGUF metadata key: {key}")
+        keys.add(key)
+        kind = reader.scalar("<I")
+        keep = key == "general.alignment"
+        value = reader.value(kind, keep=keep)
+        if keep:
+            alignment = _validated_alignment(value)
+    return alignment
+
+
+def _read_gguf_descriptor(
+    reader: _GgufReader, names: set[str]
+) -> tuple[str, tuple[int, ...], int, int]:
+    name = reader.string()
+    if name in names:
+        raise MetadataError(f"duplicate GGUF tensor descriptor: {name}")
+    names.add(name)
+    dimensions = reader.scalar("<I")
+    if dimensions == 0 or dimensions > MAX_GGUF_DIMENSIONS:
+        raise MetadataError(f"GGUF tensor has invalid dimensions: {name}")
+    shape = tuple(reader.scalar("<Q") for _ in range(dimensions))
+    if any(dimension <= 0 for dimension in shape):
+        raise MetadataError(f"GGUF tensor has invalid dimensions: {name}")
+    return name, shape, reader.scalar("<I"), reader.scalar("<Q")
+
+
+def _read_gguf_header(
+    path: Path, max_header_bytes: int
+) -> tuple[list[tuple[str, tuple[int, ...], int, int]], int, int, bytes, int]:
     try:
         file_size = path.stat().st_size
         with path.open("rb") as stream:
@@ -539,67 +613,43 @@ def _read_gguf_file(path: Path, max_header_bytes: int) -> tuple[dict[str, Tensor
             tensor_count = reader.scalar("<Q")
             if tensor_count > MAX_GGUF_TENSOR_COUNT:
                 raise MetadataError("GGUF tensor count exceeds limit")
-            metadata_count = reader.length(MAX_GGUF_KEY_COUNT)
-            metadata: dict[str, Any] = {}
-            alignment = 32
-            for _ in range(metadata_count):
-                key = reader.string()
-                if key in metadata:
-                    raise MetadataError(f"duplicate GGUF metadata key: {key}")
-                kind = reader.scalar("<I")
-                keep = key == "general.alignment"
-                value = reader.value(kind, keep=keep)
-                metadata[key] = value
-                if keep:
-                    if (
-                        isinstance(value, bool)
-                        or not isinstance(value, int)
-                        or value <= 0
-                        or value > 1 << 30
-                        or value & (value - 1)
-                    ):
-                        raise MetadataError("GGUF alignment must be a power of two")
-                    alignment = value
-            descriptors: list[tuple[str, tuple[int, ...], int, int]] = []
-            descriptor_names: set[str] = set()
-            for _ in range(tensor_count):
-                name = reader.string()
-                if name in descriptor_names:
-                    raise MetadataError(f"duplicate GGUF tensor descriptor: {name}")
-                descriptor_names.add(name)
-                dimensions = reader.scalar("<I")
-                if dimensions == 0 or dimensions > MAX_GGUF_DIMENSIONS:
-                    raise MetadataError(f"GGUF tensor has invalid dimensions: {name}")
-                shape = tuple(reader.scalar("<Q") for _ in range(dimensions))
-                if any(dimension <= 0 for dimension in shape):
-                    raise MetadataError(f"GGUF tensor has invalid dimensions: {name}")
-                type_id = reader.scalar("<I")
-                relative_offset = reader.scalar("<Q")
-                descriptors.append((name, shape, type_id, relative_offset))
+            alignment = _read_gguf_metadata(reader, reader.length(MAX_GGUF_KEY_COUNT))
+            names: set[str] = set()
+            descriptors = [
+                _read_gguf_descriptor(reader, names) for _ in range(tensor_count)
+            ]
             header_end = stream.tell()
             if header_end > max_header_bytes:
                 raise MetadataError(f"GGUF header exceeds {max_header_bytes} bytes: {path}")
             stream.seek(0)
-            header_digest = hashlib.sha256(stream.read(header_end)).digest()
+            digest = hashlib.sha256(stream.read(header_end)).digest()
     except OSError as exc:
         raise MetadataError(f"could not read GGUF file: {path}") from exc
+    return descriptors, alignment, header_end, digest, file_size
 
-    data_start = (header_end + alignment - 1) // alignment * alignment
-    if data_start > file_size:
-        raise MetadataError(f"GGUF data start exceeds file: {path}")
+
+def _gguf_records(
+    path: Path,
+    descriptors: list[tuple[str, tuple[int, ...], int, int]],
+    data_start: int,
+    file_size: int,
+) -> dict[str, TensorInfo]:
+    data_bytes = file_size - data_start
     records: dict[str, TensorInfo] = {}
     for name, shape, type_id, offset in descriptors:
         dtype, exact = _gguf_tensor_bytes(type_id, shape)
-        if offset > file_size - data_start:
+        if offset > data_bytes:
             raise MetadataError(f"GGUF tensor offset exceeds data: {name}")
         byte_length = exact if exact is not None else 0
-        available = file_size - data_start - offset
-        if byte_length < 0 or byte_length > available:
+        available = data_bytes - offset
+        if byte_length > available:
             raise MetadataError(
                 f"GGUF tensor extent exceeds data: {name} "
                 f"(dtype={dtype}, shape={shape}, bytes={byte_length}, available={available})"
             )
-        records[name] = TensorInfo(name, dtype, shape, offset, offset + byte_length, path.name)
+        records[name] = TensorInfo(
+            name, dtype, shape, offset, offset + byte_length, path.name
+        )
     known_extents = sorted(
         (tensor.start, tensor.end, tensor.name)
         for tensor in records.values()
@@ -610,7 +660,17 @@ def _read_gguf_file(path: Path, max_header_bytes: int) -> tuple[dict[str, Tensor
     ):
         if start < previous_end:
             raise MetadataError(f"overlapping GGUF tensors: {previous_name} and {name}")
-    return records, header_digest, file_size
+    return records
+
+
+def _read_gguf_file(path: Path, max_header_bytes: int) -> tuple[dict[str, TensorInfo], bytes, int]:
+    descriptors, alignment, header_end, digest, file_size = _read_gguf_header(
+        path, max_header_bytes
+    )
+    data_start = (header_end + alignment - 1) // alignment * alignment
+    if data_start > file_size:
+        raise MetadataError(f"GGUF data start exceeds file: {path}")
+    return _gguf_records(path, descriptors, data_start, file_size), digest, file_size
 
 
 def inspect_gguf(
@@ -643,7 +703,7 @@ def inspect_gguf(
         architecture, tensors
     )
     unknown_type_count = sum(
-        tensor.dtype.startswith("GGUF_UNKNOWN:") for tensor in tensors.values()
+        tensor.dtype.startswith(_GGUF_UNKNOWN_PREFIX) for tensor in tensors.values()
     )
     warnings = (
         (f"{unknown_type_count} GGUF tensors use unverified quantization types; tensor byte totals exclude them",)
@@ -682,7 +742,7 @@ def inspect_checkpoint(
         raise MetadataError(f"checkpoint directory does not exist: {root}")
     config, config_raw = _read_json(root / "config.json", MAX_CONFIG_BYTES, "model config")
     if (root / "model.safetensors.index.json").is_file() or (
-        root / "model.safetensors"
+        root / _SAFETENSORS_SINGLE
     ).is_file():
         return inspect_safetensors(root, model_id, config, config_raw, max_header_bytes)
     if isinstance(config.get("omlx_gguf"), dict) or any(root.glob("*.gguf")):

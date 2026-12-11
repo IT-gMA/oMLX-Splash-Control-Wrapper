@@ -1,10 +1,10 @@
 # Progress
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## Current Phase
 
-Phase 0 discovery and Phase 1 canonical policy, metadata, and catalog work are complete as a deterministic slice. Live activation is not approved and has not been attempted.
+Phases 0–5 (discovery, resolver/metadata/catalog, launcher/wrapper, CLI/dispatcher/updates, SwiftUI companion, installer rehearsal, docs) are implemented and tested offline. Phase 6 live activation/validation and Phase 7 release packaging remain approval-gated and have not been attempted.
 
 ## Verified Environment
 
@@ -12,37 +12,46 @@ Phase 0 discovery and Phase 1 canonical policy, metadata, and catalog work are c
 - oMLX app: `/Applications/oMLX.app`, version `0.8.6rc1`, build `4147`
 - oMLX CLI: `/Applications/oMLX.app/Contents/MacOS/omlx-cli`
 - Splash: `/opt/homebrew/bin/splash`, version `1.8.0`
-- oMLX server: loopback `127.0.0.1:8000`
+- oMLX server: loopback `127.0.0.1:8000` (running, read-only checks only)
 - Python `3.13.14`, Swift `6.4.2`, Xcode `27.2`
 - Current `splash_path`: `/opt/homebrew/bin/splash` (unchanged)
 
-## Phase 1 Evidence
+## Implemented
 
-- Exact binary/decimal residency parsing and strict integer `>95%` transition are implemented.
-- Policy precedence, upstream argument authority, migration opt-in, PLE independence, and capability fail-closed behavior are implemented in `src/splash_control/resolver.py`.
-- Bounded safetensors multi-shard inspection sums actual routed-expert and PLE tensor extents, including scales, biases, and NVFP4 global scales.
-- Bounded GGUF v2/v3 inspection validates descriptor limits, official ggml type IDs/block geometry, alignment, duplicate names, overlaps, split parts, and Hugging Face snapshot-to-blob symlinks.
-- Unknown GGUF quantization types are marked `unknown` for matching stores and excluded from exact tensor totals with an explicit warning; they are never guessed from neighboring offsets.
-- Exact staged model IDs and active profile overlays are implemented in `src/splash_control/catalog.py`.
+- Pure policy resolver with precedence, upstream-flag authority, migration opt-in, PLE independence, capability fail-closed behavior, and exact integer/Decimal residency math (`src/splash_control/resolver.py`).
+- Bounded safetensors + GGUF inspection: exact routed-expert/PLE tensor extents, ggml type geometry, split shards, HF symlink safety, unknown types excluded with warnings (`metadata.py`).
+- Exact catalog: live discovery preferred, offline settings/profile fallback, pinned `splash_repo_id`, duplicate-ID rejection (`catalog.py`, `service.py`).
+- Schema-v1 companion config with atomic owner-only writes and fingerprint checks (`config.py`).
+- Argv-preserving launcher + wrapper with protected-flag validation, recursion refusal, fingerprint-bound one-time pending claims (`launcher.py`, `wrapper.py`, `state.py`).
+- Loopback-only oMLX client: bearer in memory only, bounded JSON, redirects refused (`client.py`).
+- Canonical CLI `omlx-splash` (`serve`/`inspect`/`status`/`unload`/`doctor`/`update`/`help`), generated help, dry-run without writes, live serve gated on wrapper identity + live discovery + verified claim (`cli.py`).
+- Optional `omlx` dispatcher: exact upstream forwarding, root `--help`/`-h` augmentation only on upstream success, reserved `splash-*` aliases (`dispatcher.py`).
+- Read-only upstream release checker with stable/prerelease separation and offline cache (`updates.py`).
+- Native SwiftUI companion: model library, memory inspector, runtime/launch/integration tabs; argv-array JSON bridge, no duplicate resolver (`macos/SplashControl/`).
+- Reversible installer/uninstaller writing only `~/.omlx/splash-control/` (`installer.py`, `scripts/`).
+- Generated CLI reference with drift check (`docs.py` → `docs/cli.md`) and full offline docs set.
 
-## Live Read-Only Dry Run
+## Live Read-Only Evidence (2026-12-12)
 
-- `Qwen4-35B-A3B-oQ4e-mtp`: exact routed-expert store `18,119,393,280` bytes; PLE table `12,800,286,722` bytes; inherited 70% resolves to `--expert-memory 12683575296 --ple-memory auto`.
-- `Inkling-2-Mini-oQ4e-mtp`: routed-expert store `13,759,434,752` bytes; PLE unsupported; inherited false values remain migration-guarded with no injected flags.
-- `Ternary-Bonsai-2.5-27B-PQ2_0`: generated GGUF folder inspected without reading weights; dense architecture correctly reports MoE and PLE unsupported. Its 402 tensors with custom type `142` are explicitly excluded from exact tensor totals.
+- `status --json`: 14 discovered models, 5 Splash-assigned; endpoint `127.0.0.1:8000`, bearer auth (key never printed).
+- `inspect Qwen4-35B-A3B-oQ4e-mtp`: catalog `omlx_discovery`; expert store `18,119,393,280` B, PLE table `12,800,286,722` B; inherited 70% → `--expert-memory 12683575296 --ple-memory auto`; no warnings.
+- `inspect Inkling-2-Mini-oQ4e-mtp`: MoE supported, PLE unsupported; inherited false values migration-guarded, no flags injected.
+- `inspect Qwen3.8-27B-oQ4e-mtp` (dense): both features `not_applicable`, no flags, no misleading migration warnings.
 
 ## Tests
 
-`PYTHONPATH=src python3 -m unittest discover -s tests -v`: 24 tests passed.
-
-Coverage includes resolver units, policy precedence, profile/catalog identity, safetensors stores, GGUF Q8_0 geometry, unknown store types, split/cache path safety, and bounded malformed headers.
+- Python: `PYTHONPATH=src python3 -m pytest tests -q` — 66 passed (resolver, metadata, catalog, config/launcher, state, wrapper, client/service, CLI/dispatcher, updates, installer).
+- Swift: `swift test` in `macos/SplashControl` — 3 passed.
+- Docs drift: `PYTHONPATH=src python3 -m splash_control.docs --check` — up to date.
+- Installer rehearsal: temporary-HOME fixtures only (owner-only modes, settings untouched, uninstall removes owned files).
 
 ## Live Boundaries
 
-No dependency installation, wrapper activation, settings edit, server restart, model load/unload, shell startup edit, upstream update, or companion install has occurred. Those remain approval-gated.
+No dependency installation, wrapper activation, settings edit, server restart, model load/unload, shell startup edit, upstream update, or companion install has occurred. Those remain approval-gated (see `SESSION-HANDOVER.md`).
 
-## Next
+## Next (approval-gated)
 
-1. Add companion configuration validation and atomic owner-only persistence.
-2. Implement the exact argv-preserving launcher and fake-binary tests.
-3. Add temporary resolution state and redacted launcher logging without enabling live activation.
+1. Package `Splash Control.app` (bundle ID, signing/notarization decisions) and install to `~/Applications`.
+2. Register wrapper via `integrations.splash_path` during an idle window; verify doctor + baseline load.
+3. Live-validate Qwen4 inherited 70%/PLE-auto, then Inkling/Qwen3.8 controls; record runtime residency/context evidence.
+4. Optional dispatcher PATH activation; benchmarks per `docs/benchmark.md`.
