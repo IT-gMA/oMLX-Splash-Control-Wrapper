@@ -100,6 +100,16 @@ Readiness comes from oMLX load state plus Splash runtime evidence. Requested or 
 
 The companion must surface stale or unavailable metrics as unknown, not zero.
 
+## Metadata and Catalog Contract
+
+- oMLX discovery rows supply exact `id`, absolute `model_path`, effective `settings`, load state, and model format/type. Live discovery data is preferred over local file fallback.
+- Offline settings use schema-v3 `~/.omlx/model_settings.json`; an active profile overlays only its stored `settings` onto the exact model record. Ambiguous or missing active profiles fail rather than fall back.
+- The companion reproduces oMLX's staged SHA-1 identity exactly and accepts an optional documented split variant after `:` only when the base staged ID matches.
+- Safetensors headers are bounded to 64 MiB per shard. Tensor descriptor offsets must fit the physical data section and duplicate names are rejected.
+- GGUF accepts only v2/v3 headers within the same bounded limit. Tensor type IDs and block sizes come from verified ggml geometry; unknown quant types are retained as unknown with zero counted bytes. Store capability is `unknown` when any matching store tensor uses an unverified type.
+- Generated oMLX GGUF folders may name split `parts` in a source snapshot. Lexical traversal is rejected; a Hugging Face snapshot symlink may resolve only within its `models--...` repository root.
+- `checkpoint_bytes` is physical file size. `tensor_bytes` is the sum of verified tensor extents and may exclude explicitly warned unknown GGUF types. `routed_expert_bytes` and `ple_table_bytes` are returned only for verified, known store layouts.
+
 ## Current Unsupported/Blocked Contracts
 
 - Native GUI has not been built or tested.

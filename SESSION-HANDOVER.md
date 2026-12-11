@@ -6,17 +6,15 @@ Work in the dedicated implementation repository only. Read `IMPLEMENTATION_PLAN.
 
 ## What Is Already Proven
 
-- Installed pair: oMLX `0.8.6rc1` / Splash `1.8.0`.
-- Official launcher remains `/opt/homebrew/bin/splash` and no live state was changed.
-- oMLX `v0.8.6rc1` does not forward Splash `--expert-memory` or `--ple-memory`.
-- Qwen4 target settings are external engine Splash, PLE true, MoE offload true, resident 0.7, context 524288, no active profile.
-- A first resolver slice exists and 3 tests pass.
+- Installed pair: oMLX `0.8.6rc1` / Splash `1.8.0`; official launcher remains `/opt/homebrew/bin/splash`.
+- Resolver, safetensors/GGUF metadata, exact model identity, and profile catalog adapters pass 24 tests.
+- Qwen4 exact stores resolve to `18,119,393,280` expert bytes and `12,800,286,722` PLE bytes; 70% plus PLE auto produces exact Splash byte arguments.
+- Inkling is MoE supported / PLE unsupported. Dense Bonsai is non-applicable despite custom GGUF quantization IDs.
+- Unknown quantized store types remain `unknown`; no neighboring-offset byte estimates are allowed.
 
 ## Immediate Next Work
 
-Implement the full pure resolution record in `splash_control.resolver`: precedence, PLE applicability, inherited/explicit/saved sources, argument additions, warnings, reason codes, and stable JSON. Add synthetic fixtures before reading live model metadata broadly.
-
-Then implement `splash_control.metadata` with bounded safetensors and GGUF header parsing. The Qwen4 target is MLX safetensors with a 256-expert `qwen4_moe_text` layout and a PLE table split into shards. Do not load weight bodies solely for inspection.
+Implement companion config validation and atomic owner-only persistence, then the `launcher` argv planner/exec boundary. Add fake official Splash tests for passthrough, protected arguments, duplicate/upstream memory flags, Unicode/path spaces, and exact exit/signal behavior. Do not enable or install the wrapper.
 
 ## Approval Boundaries
 

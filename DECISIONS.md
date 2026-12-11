@@ -31,3 +31,7 @@ All help and offline documentation commands must bypass model discovery, network
 ## 2026-12-11: Temporary state is fail-closed
 
 A pending per-model override is consumed only after exact model/checkpoint identity and a supervised load are verified. Ambiguous state never spills to another model.
+
+## 2026-12-11: Unknown GGUF geometry remains incomplete, never estimated
+
+Only verified ggml type IDs and block geometry contribute exact bytes. Unknown custom types can identify a checkpoint and its capability as unsupported for a dense architecture, but matching routed-expert or PLE stores remain `unknown`; neighboring offsets are not used as guessed storage sizes.

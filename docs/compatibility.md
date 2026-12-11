@@ -4,7 +4,7 @@ Last updated: 2026-12-11
 
 | oMLX | Splash | Platform | oMLX launch contract | Splash flags | Admin lifecycle | Resolver | Launcher | CLI/help | SwiftUI | Live runtime | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `0.8.6rc1` / `9f86abb` | `1.8.0` / `9075511` | macOS `27.2.1`, M5 Pro 48 GB | Discovered in installed source | Discovered from docs and executable help | Read-only discovery verified; load not run | Partial, 3 tests | Not run | Not run | Not run | Not run | partial |
+| `0.8.6rc1` / `9f86abb` | `1.8.0` / `9075511` | macOS `27.2.1`, M5 Pro 48 GB | Discovered in installed source | Discovered from docs and executable help | Read-only discovery verified; load not run | 24-test core pass | Not run | Not run | Not run | Not run | partial |
 | Unknown | Unknown | Any | Must re-fingerprint | Must re-check | Must re-check | N/A | No injection | Canonical help only | Read-only | Not run | untested |
 
 ## Capability Matrix
@@ -17,8 +17,10 @@ Last updated: 2026-12-11
 | Runtime PLE counters | Splash `1.8.0` `/status` | Not yet integrated |
 | Runtime expert store/counter evidence | Splash `1.8.0` `/status` | Not yet integrated |
 | oMLX forwards expert/PLE flags | oMLX `v0.8.6rc1` | No |
-| Qwen4 PLE architecture/table | oMLX and Splash source, live config metadata | Capability verified; bytes not yet calculated |
-| Qwen4 MoE expert bytes | Bounded headers not yet parsed | Blocked pending metadata implementation |
+| Qwen4 PLE architecture/table | Bounded live safetensors headers | `12,800,286,722` bytes verified in local checkpoint |
+| Qwen4 MoE expert bytes | Bounded live safetensors headers | `18,119,393,280` bytes verified in local checkpoint |
+| Inkling expert bytes / no PLE | Bounded live safetensors headers | `13,759,434,752` routed bytes; PLE unsupported |
+| GGUF tensor geometry | Official ggml IDs and bounded local descriptors | Verified synthetic Q8_0/F16 and real dense custom-quant unknown |
 | Native oMLX false-to-Splash migration | Spec requirement | Not activated |
 
 ## Release Candidates
