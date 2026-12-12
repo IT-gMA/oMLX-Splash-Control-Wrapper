@@ -1,0 +1,27 @@
+# Splash Control verification — 2026-12-12 (Perth)
+
+The canonical checkout remained at `5f13cba`. The independent audit changes were verified separately from a disposable copy of the clean audit checkout at `6cffd6d`; they were not merged or deployed. Installed pair: oMLX `0.8.6rc1` (build `4147`) and Splash `1.8.0`.
+
+| Check | Result | Evidence |
+| --- | --- | --- |
+| Pinned unit tests | PASS | 66 Python tests and 3 Swift tests. The two Python loopback tests blocked in the earlier audit both executed and passed. |
+| Audited unit tests | PASS | 72 Python tests and 4 Swift tests, with both loopback tests executed. Generated CLI docs matched on both revisions; audit commit diff has no whitespace errors. |
+| Signed bundle and install/rollback | PASS (fixture) | Built the arm64 app, linted its plist and verified the ad hoc signature strictly. The temporary-home rehearsal executed the installed launcher and both CLI entry points from paths containing spaces, refused uninstall while registered, restored synthetic settings byte-for-byte, and removed the test app/executables. No production install. |
+| Official CLI and dispatcher | PASS (no PATH change) | Both root help flags preserved official output and appended one extension section. Nested `serve --help` preserved stdout, stderr and exit status; `splash-serve --help` worked. |
+| Running server and authentication | PASS (read-only checks) | Health and authenticated discovery returned successfully; the same admin discovery endpoint returned 401 without credentials. Discovered 14 entries, 5 assigned to Splash. No inference model was loaded. Global Splash path remained the official Homebrew binary. |
+| Actual checkpoints, dry-run only | PASS / one control unavailable | Qwen4 expert store: 18,119,393,280 bytes; PLE table: 12,800,286,722 bytes. Inherit gives `--expert-memory 12683575296 --ple-memory auto`; 85% gives `15401484288` with PLE unchanged. Inkling is MoE-only and its native false setting stayed migration-guarded. Qwen3.8 dense added neither flag. The specified Qwen3.6-oQ5e control was absent from live discovery. Dry runs created no companion state. |
+| Native companion against live discovery | PASS (targeted accessibility test) | Launched the disposable bundle with a CLI bridge that rejected mutation commands. AX exposed model rows, inspector tabs, the residency slider, disabled load/save/reload controls in the unregistered/no-companion-config state, inherited 70% and the 85% override preview, and the matching CLI command. Runtime showed an unloaded model, a 524,288 advertised limit and no launch receipt. A 524,288 limit on an unloaded entry does not prove effective capacity. Full keyboard/VoiceOver and light/dark visual comparison were not verified. |
+| Generated split GGUF | FAIL (upstream-shaped fixture) | Installed oMLX generated and staged both synthetic parts correctly. The audited metadata resolver used generated `split/<part>` paths instead of original `source_parts` and failed with `invalid GGUF part`. Independently, its launcher rejected the valid generated config outside configured model directories. It failed closed; no engine started. |
+| Release checker | PASS | Both public GitHub queries and the labelled offline cache succeeded. oMLX stable `v0.8.5`, prerelease `v0.8.6rc1`; Splash stable `1.8.0` and no prerelease reported. Candidate metadata is not compatibility evidence. Nothing was updated. |
+
+## Qwen4 capacity preflight
+
+Ran the installed planner's estimate functions without starting inference, using the installed checkpoint, discoverable DFlash2 draft, int8 KV and the configured 524,288 tokens. Its estimate was **31,600,966,062 B (29.43 GiB)**. Idle admission-room samples were **28,912,994,123–29,586,366,260 B (26.93–27.55 GiB)**, with zero inference-model memory in use; swap usage was 0 MiB. The request exceeded both observed budgets. The installed pool drops an explicit cap when its estimate exceeds the budget; the audited wrapper refuses managed policy when the cap is dropped or reduced. No live cap drop was observed or induced. Illustrative estimates: 131,072 tokens costs 27,511,519,662 B (25.62 GiB); 262,144 costs 28,874,668,462 B (26.89 GiB) and was too close to the lower observed budget to infer headroom. Neither is a live fit result.
+
+## Dashboard side effect and recovery
+
+A read-only dashboard inspection inadvertently clicked the unlabeled Default control, changing the API default to Qwen4. The server log established that the running default before the click was `Qwen3.8-27B-oQ3e-mtp`, with the saved flag on a Qwen3.5 checkpoint no longer discovered; oMLX had fallen back to Qwen3.8. The supported settings API cannot set the default to an absent model. It restored the **running** default to Qwen3.8 without restart, and now saves that same Qwen3.8 ID in place of the obsolete Qwen3.5 ID. The API and on-disk file both confirmed Qwen3.8; a semantic comparison before and after restoration found no changes outside default flags. The dashboard was returned to Status.
+
+## Not run
+
+Gates E–F still require a scoped live window and a context decision. No wrapper registration, app installation to Applications, PATH change, service restart, model load/unload/reload, inference, or benchmark was performed. Actual expert slots, PLE SSD backing, effective context after load, and swap during inference are unverified. Use the reviewed revision for any future test; exclude generated split GGUF until both failures are fixed and reverified.

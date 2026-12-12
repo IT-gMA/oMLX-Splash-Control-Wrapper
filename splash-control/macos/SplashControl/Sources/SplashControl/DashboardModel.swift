@@ -1,0 +1,289 @@
+import Foundation
+import SwiftUI
+
+enum LifecycleOperation: Equatable {
+    case loading(String)
+    case unloading(String)
+
+    var modelID: String {
+        switch self {
+        case .loading(let modelID), .unloading(let modelID):
+            return modelID
+        }
+    }
+
+    func isActive(for selectedID: String) -> Bool {
+        modelID == selectedID
+    }
+}
+
+@MainActor
+final class DashboardModel: ObservableObject {
+    @Published var models: [ModelSummary] = []
+    @Published var selectedID: String?
+    @Published var inspection: InspectionSummary?
+    @Published var statusObject: [String: Any] = [:]
+    @Published var doctorObject: [String: Any] = [:]
+    @Published var errorMessage: String?
+    @Published private var operationsInProgress = 0
+    var busy: Bool { operationsInProgress > 0 }
+    @Published var searchText = ""
+    @Published var expertMode = "Inherit"
+    @Published var expertPercent = 70.0
+    @Published var fixedMemory = "12G"
+    @Published var pleMode = "Inherit"
+    @Published var activeTab = "Overview"
+    @Published var confirmation: ModelAction?
+    @Published var blockingModels: [ModelSummary] = []
+    @Published private(set) var pendingUnloads: Set<String> = []
+    @Published private(set) var lifecycleOperation: LifecycleOperation?
+    @Published var offline = true
+    @Published var inheritanceApproved = false
+    @Published var settingsFingerprint: String?
+    @Published var feedback: String?
+    @Published var runtimeObject: [String: Any] = [:]
+    @Published var updateObject: [String: Any] = [:]
+
+    private var bridge: CoreBridge?
+
+    init(bridge: CoreBridge? = nil) {
+        self.bridge = bridge
+        if bridge == nil {
+            self.bridge = try? CoreBridge.locate()
+        }
+    }
+
+    var selectedModel: ModelSummary? {
+        models.first { $0.id == selectedID }
+    }
+
+    var visibleModels: [ModelSummary] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = query.isEmpty ? models : models.filter {
+            $0.id.localizedCaseInsensitiveContains(query)
+                || $0.displayName.localizedCaseInsensitiveContains(query)
+        }
+        return filtered.sorted { lhs, rhs in
+            if lhs.loaded != rhs.loaded { return lhs.loaded }
+            if lhs.isSplash != rhs.isSplash { return lhs.isSplash }
+            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+        }
+    }
+
+    var dryRunCommand: CoreCommand? {
+        guard let model = selectedModel else { return nil }
+        return CoreCommand.dryRun(
+            model: model.id,
+            expert: expertArgument,
+            ple: pleArgument
+        )
+    }
+
+    var expertArgument: String? {
+        switch expertMode {
+        case "Percentage": return "\(Int(expertPercent))%"
+        case "Fixed": return fixedMemory.trimmingCharacters(in: .whitespaces)
+        case "Auto": return "auto"
+        case "All resident": return "off"
+        default: return nil
+        }
+    }
+
+    var pleArgument: String? {
+        switch pleMode {
+        case "Enabled": return "on"
+        case "Disabled": return "off"
+        default: return nil
+        }
+    }
+
+    func refreshModels() async {
+        await perform { bridge in
+            let object = try await bridge.run(CoreCommand(arguments: ["catalog", "--json"]))
+            self.offline = (object["source"] as? String) != "omlx_discovery"
+            let rows = object["models"] as? [Any] ?? []
+            self.models = rows.compactMap(ModelSummary.parse)
+            self.statusObject = object
+            if !self.offline {
+                self.pendingUnloads.subtract(self.models.filter { $0.loadKnown && !$0.loaded }.map(\.id))
+                let blockedIDs = Set(self.blockingModels.map(\.id))
+                self.blockingModels = self.models.filter { blockedIDs.contains($0.id) && ($0.loaded || $0.loading) }
+            }
+            if let selected = self.selectedModel,
+               selected.loadKnown,
+               !selected.loaded,
+               let feedback = self.feedback,
+               feedback.contains("is loaded in oMLX") {
+                self.feedback = "\(selected.displayName) is idle; oMLX released it."
+            }
+            if self.selectedID == nil || !self.models.contains(where: { $0.id == self.selectedID }) {
+                self.selectedID = self.models.first?.id
+            }
+        }
+    }
+
+    func inspectSelected() async {
+        inspection = nil
+        settingsFingerprint = nil
+        expertMode = "Inherit"
+        pleMode = "Inherit"
+        inheritanceApproved = false
+        feedback = nil
+        guard let model = selectedModel, model.isSplash else { return }
+        await perform { bridge in
+            let object = try await bridge.run(.inspect(model: model.id))
+            let policy = try await bridge.run(CoreCommand(arguments: ["policy", "--model", model.id, "--json"]))
+            guard self.selectedID == model.id, !Task.isCancelled else { return }
+            self.inspection = InspectionSummary.parse(object)
+            self.settingsFingerprint = policy["fingerprint"] as? String
+            let saved = policy["preferences"] as? [String: Any] ?? [:]
+            let expert = saved["expert_memory"] as? String ?? "inherit"
+            if expert.hasSuffix("%"), let number = Double(expert.dropLast()) {
+                self.expertMode = "Percentage"
+                self.expertPercent = number
+            } else if expert == "auto" { self.expertMode = "Auto" }
+            else if expert == "off" { self.expertMode = "All resident" }
+            else if expert != "inherit" { self.expertMode = "Fixed"; self.fixedMemory = expert }
+            let ple = saved["ple"] as? String
+            if ple == "on" || ple == "auto" { self.pleMode = "Enabled" }
+            if ple == "off" { self.pleMode = "Disabled" }
+            self.inheritanceApproved = (saved["inherit_approved"] as? Bool) == true
+        }
+    }
+
+    func dryRun() async {
+        guard let model = selectedModel else { return }
+        await perform { bridge in
+            let object = try await bridge.run(
+                .dryRun(model: model.id, expert: self.expertArgument, ple: self.pleArgument)
+            )
+            guard self.selectedID == model.id, !Task.isCancelled else { return }
+            self.inspection = InspectionSummary.parse(object)
+            self.statusObject["last_dry_run"] = object
+        }
+    }
+
+    func presentKnownBlockers(for target: ModelSummary) -> Bool {
+        guard !offline else { return false }
+        blockingModels = models.filter { $0.id != target.id && !$0.isVirtual && ($0.loaded || $0.loading) }
+        return !blockingModels.isEmpty
+    }
+
+    func load(_ target: ModelSummary) async {
+        guard target.isSplash, !offline, !busy else { return }
+        lifecycleOperation = .loading(target.id)
+        defer { lifecycleOperation = nil }
+        blockingModels = []
+        await perform { bridge in
+            let reply = try await bridge.run(.load(model: target.id))
+            self.statusObject["last_load"] = reply
+            self.feedback = reply["state"] as? String == "already_loaded"
+                ? "\(target.displayName) is already loaded."
+                : "\(target.displayName) is loaded in oMLX."
+        }
+        if errorMessage == nil { await refreshModels() }
+    }
+
+    func unload(_ target: ModelSummary) async {
+        guard !target.isVirtual, !offline, !busy, !pendingUnloads.contains(target.id) else { return }
+        lifecycleOperation = .unloading(target.id)
+        defer { lifecycleOperation = nil }
+        await perform { bridge in
+            let reply = try await bridge.run(.unload(model: target.id))
+            if reply["state"] as? String == "unload_requested" {
+                self.pendingUnloads.insert(target.id)
+                self.feedback = "oMLX is finishing the unload for \(target.displayName). Refresh to check its status."
+            } else {
+                self.feedback = "\(target.displayName) is unloaded."
+            }
+        }
+        if errorMessage == nil { await refreshModels() }
+    }
+
+    func lifecycleBusy(for modelID: String) -> Bool {
+        lifecycleOperation?.isActive(for: modelID) == true
+    }
+
+    func save(reset: Bool = false, reload: Bool = false) async {
+        guard let model = selectedModel, model.isSplash, let stamp = settingsFingerprint, !busy else { return }
+        if reload, presentKnownBlockers(for: model) { return }
+        var args = [
+            "policy",
+            "--model",
+            model.id,
+            "--expected-fingerprint",
+            stamp,
+            "--json",
+            reset ? "--reset" : "--save",
+        ]
+        if let expert = expertArgument { args += ["--moe-ssd-offload", expert] }
+        if pleArgument == "on" { args.append("--ple-ssd-offload") }
+        if pleArgument == "off" { args.append("--no-ple-ssd-offload") }
+        if inheritanceApproved { args.append("--approve-inheritance") }
+        await perform { bridge in
+            let result = try await bridge.run(CoreCommand(arguments: args))
+            self.settingsFingerprint = result["fingerprint"] as? String
+            self.feedback = reset ? "Companion override removed." : "Saved for the next load."
+            if reload {
+                let reply = try await bridge.run(.load(model: model.id, reload: true))
+                self.statusObject["last_load"] = reply
+                self.feedback = "Reload requested through oMLX."
+            }
+        }
+        if reload, errorMessage == nil { await refreshModels() }
+        if errorMessage == nil, selectedID == model.id {
+            let message = feedback
+            await inspectSelected()
+            feedback = message
+        }
+    }
+
+    func refreshRuntime() async {
+        guard !offline, let bridge, let id = selectedID else { runtimeObject = [:]; return }
+        do {
+            let result = try await bridge.run(CoreCommand(arguments: ["status", "--model", id, "--json"]))
+            if !Task.isCancelled, id == selectedID { runtimeObject = result }
+        } catch {
+            if !Task.isCancelled, id == selectedID { runtimeObject = [:] }
+        }
+    }
+
+    func checkUpdates() async {
+        await perform { bridge in
+            self.updateObject = try await bridge.run(CoreCommand(arguments: ["update", "--check", "--json"]))
+        }
+    }
+
+    func runDoctor() async {
+        await perform { bridge in
+            self.doctorObject = try await bridge.run(.doctor())
+        }
+    }
+
+    func commandText() -> String {
+        guard let bridge, let command = dryRunCommand else {
+            return "The companion CLI is unavailable."
+        }
+        return bridge.commandText(command)
+    }
+
+    private func perform(_ operation: (CoreBridge) async throws -> Void) async {
+        guard let bridge else {
+            errorMessage = BridgeError.executableUnavailable.localizedDescription
+            return
+        }
+        operationsInProgress += 1
+        errorMessage = nil
+        defer { operationsInProgress -= 1 }
+        do {
+            try await operation(bridge)
+        } catch BridgeError.loadBlocked(let message, let models) {
+            blockingModels = models
+            if models.isEmpty { errorMessage = message }
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

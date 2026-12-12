@@ -1,0 +1,124 @@
+# Integration Contracts
+
+## Supported Baseline
+
+| Component | Installed | Verified commit/tag | Status |
+| --- | --- | --- | --- |
+| oMLX app | `0.8.6rc1` | `v0.8.6rc1`, `9f86abb63f5c23066933cc9a96e0f35e4b3c40c7` | Discovered; live companion not activated |
+| Splash | `1.8.0` | `1.8.0`, `9075511356aaa9e16cd5efcc52b75aff50b16e06` | Discovered; child integration not yet modified |
+| macOS | `27.2.1` | Apple arm64 | Discovered |
+
+## Ownership
+
+oMLX owns the public inference endpoint, admin dashboard, authentication, model discovery, profiles, scheduling, load/unload lifecycle, Splash child supervision, request routing, and staged model identity. Splash owns child-process memory planning and inference. Splash Control owns offload policy resolution, preview, companion config, diagnostics, CLI/GUI presentation, release checking, and approved wrapper activation.
+
+Splash Control never starts Splash as a competing server. Live `splash-serve` requests target oMLX's existing admin model lifecycle and wait for a verified launcher invocation before reporting loaded state.
+
+## Installed oMLX Contracts
+
+- Official binary: `/Applications/oMLX.app/Contents/MacOS/omlx-cli`
+- Current public symlink: `~/.local/bin/omlx` -> official CLI
+- Auxiliary app-owned shim: `~/.omlx/bin/omlx` -> official CLI with base-path export
+- Current server: `127.0.0.1:8000`
+- Public health: `GET /health`
+- Status: `GET /api/status`
+- Model status: `GET /v1/models/status`
+- Admin discovery: `GET /admin/api/models`
+- Admin activity: `GET /admin/api/activity`, with totals nested under `active_models`
+- Admin load: `POST /admin/api/models/{model_id}/load`, main bearer API key accepted for loopback CLI use
+- Admin unload: `POST /admin/api/models/{model_id}/unload`, the installed admin dependency accepts a session cookie or the main bearer key
+- Profiles: `GET/POST /admin/api/models/{id}/profiles`, apply via `POST /admin/api/models/{id}/profiles/{name}/apply`
+
+The companion checks for other loaded or loading inference models before each load. Native utilities marked virtual are excluded. Load returns only when oMLX's `get_engine` completes. If the model is already loaded and not pending unload, oMLX returns a matching no-op response. Unload may return HTTP 202 while active requests for that exact model are aborted and oMLX finishes teardown asynchronously. The CLI requires `--stop-active` to request cancellation intentionally.
+
+## Splash Launch Contract
+
+Protected arguments from pinned oMLX must remain present and ordered compatibly:
+
+- binary absolute path and `serve`
+- `--model <staged-repo-id[:variant]>`
+- `--offline`
+- `--draft-model <absolute-path>`
+- `--host 127.0.0.1`, `--port <dynamic-port>`
+- `--no-webui`, `--idle-release off`
+- `--kv-format <inherited>`
+- inherited activation, model alias, language-only, context, max-memory, ANE, concurrency, and prefix-cache arguments
+
+The wrapper may append compatible `--expert-memory` and `--ple-memory` only when the corresponding capability is known, no upstream argument already owns the field, and the exact selected model/checkpoint is verified.
+
+Never remove `--offline`, replace the staged model, change listen host, expose `SPLASH_API_KEY`, or freeform-forward arbitrary flags.
+
+oMLX resolves context and sampling from its model settings and the parameters
+it supports per request. The wrapper forwards oMLX’s launch arguments and
+limits its additions to expert memory and PLE. Legacy context values in
+companion preferences are ignored on read.
+
+## Exact Identity
+
+`omlx.engine.splash.splash_repo_id(model_id)`:
+
+1. Replace runs of characters outside `[A-Za-z0-9._]` with `-`.
+2. Collapse repeated dots, strip `-.`, truncate to 87 characters.
+3. Append the first 8 hex digits of SHA-1 over the exact UTF-8 model ID.
+4. Prefix `omlx/`.
+
+For `Qwen4-35B-A3B-oQ4e-mtp`, the observed staged repo is `omlx/Qwen4-35B-A3B-oQ4e-mtp-dccbbf48`.
+
+## Splash 1.8.0 Memory Semantics
+
+- PLE `auto`: automatic full-table streaming with host row cache sized by Splash; entire table remains file-backed.
+- PLE fixed size: exact host row-cache/store request; Splash may reject unsupported or too-small values.
+- PLE `off`: fully resident table.
+- Expert `auto`: Splash-managed store inside the planner's memory budget.
+- Expert fixed size: exact store, does not grow or give memory back.
+- Expert `off`: fully resident routed experts.
+- Expert `70%` is companion input, converted to exact bytes; Splash itself accepts bytes, not percent.
+- A fixed request resolves to `off` only when `requested_bytes * 100 > expert_bytes * 95` and memory fit is known.
+
+Companion size grammar may support `K`, `M`, `G`, `T` as binary, `KB/MB/GB/TB` as decimal, and `KiB/MiB/GiB/TiB` as binary. This is deliberately explicit rather than relying on locale or floating point.
+
+## Capability States
+
+Each PLE and MoE result is one of `supported`, `unsupported`, or `unknown`. Unknown and unsupported modes never receive a guessed flag. A confirmed non-PLE model ignores PLE intent with an informational status; confirmed unsupported MoE or unknown denominator rejects percent/fixed expert residency with a diagnostic.
+
+## Precedence
+
+Field-specific precedence:
+
+1. Protected upstream argv and engine constraints
+2. Explicit CLI/GUI dry-run override
+3. Saved companion model override
+4. Effective oMLX per-model settings
+5. Existing global Splash arguments
+6. Splash native defaults
+
+Saved oMLX model settings remain unchanged. Existing per-model settings with `false` are not inherited for a new Splash model until migration inheritance is explicitly approved.
+
+## Runtime Evidence
+
+Readiness comes from oMLX load state plus Splash runtime evidence. Requested or estimated values are never labeled measured. Supported Splash `/status` evidence includes:
+
+- `maximum_context_tokens`
+- `memory_plan.budget.context_bounds`
+- `streamed_experts.*`
+- `streamed_table.*`
+- memory actual/peak, disk/cache counters, concurrency and active-request status
+
+The companion must surface stale or unavailable metrics as unknown, not zero.
+
+## Metadata and Catalog Contract
+
+- oMLX discovery rows supply exact `id`, absolute `model_path`, effective `settings`, load state, and model format/type. Live discovery data is preferred over local file fallback.
+- Offline settings use schema-v3 `~/.omlx/model_settings.json`; oMLX stores the applied profile values directly in the model record. The companion checks the active profile reference and uses the already-applied values. Exposed request-time profile models need independent validation.
+- The companion reproduces oMLX's staged SHA-1 identity exactly and accepts an optional documented split variant after `:` only when the base staged ID matches.
+- Safetensors headers are bounded to 64 MiB per shard. Tensor descriptor offsets must fit the physical data section and duplicate names are rejected.
+- GGUF accepts only v2/v3 headers within the same bounded limit. Tensor type IDs and block sizes come from verified ggml geometry; unknown quant types are retained as unknown with zero counted bytes. Store capability is `unknown` when any matching store tensor uses an unverified type.
+- Generated oMLX GGUF folders may name split `parts` in a source snapshot. Lexical traversal is rejected; a Hugging Face snapshot symlink may resolve only within its `models--...` repository root.
+- `checkpoint_bytes` is physical file size. `tensor_bytes` is the sum of verified tensor extents and may exclude explicitly warned unknown GGUF types. `routed_expert_bytes` and `ple_table_bytes` are returned only for verified, known store layouts.
+
+## Current Unsupported/Blocked Contracts
+
+- Native GUI builds as a local arm64 app with an ad hoc signature.
+- Live wrapper activation has not been approved.
+- Transient per-load correlation is unavailable. Saved policies bind the exact checkpoint across restarts.
+- oMLX's context planner limitation from issue #6308 remains unresolved upstream; Splash Control must not promise recovery of a cap oMLX removed.

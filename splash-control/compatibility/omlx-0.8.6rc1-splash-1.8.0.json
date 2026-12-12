@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "retrieved_at": "2026-12-11T00:00:00Z",
+  "status": "fixture_tested",
+  "platform": {
+    "os": "macOS 27.2.1",
+    "architecture": "arm64",
+    "chip": "Apple M5 Pro",
+    "memory_bytes": 51539607552
+  },
+  "projects": {
+    "omlx": {
+      "repository": "jundot/omlx",
+      "installed_tag": "v0.8.6rc1",
+      "installed_commit": "9f86abb63f5c23066933cc9a96e0f35e4b3c40c7",
+      "tested_tag": "v0.8.6rc1",
+      "release_channel": "prerelease",
+      "latest_stable": "v0.8.5",
+      "latest_prerelease": "v0.8.6rc1",
+      "release_url": "https://github.com/jundot/omlx/releases/tag/v0.8.6rc1"
+    },
+    "splash": {
+      "repository": "incoai/splash",
+      "installed_tag": "1.8.0",
+      "installed_commit": "9075511356aaa9e16cd5efcc52b75aff50b16e06",
+      "tested_tag": "1.8.0",
+      "release_channel": "stable",
+      "latest_stable": "1.8.0",
+      "latest_prerelease": null,
+      "release_url": "https://github.com/incoai/splash/releases/tag/1.8.0"
+    }
+  },
+  "contracts": {
+    "omlx_forwards_expert_memory": false,
+    "omlx_forwards_ple_memory": false,
+    "splash_accepts_expert_memory": true,
+    "splash_accepts_ple_memory": true,
+    "splash_status_has_streamed_experts": true,
+    "splash_status_has_streamed_table": true,
+    "admin_load_bearer": true,
+    "admin_unload_bearer": "verified_installed_source"
+  },
+  "tests": {
+    "resolver_unit": "passed",
+    "launcher": "fixture_passed",
+    "admin_mutation": "fixture_only",
+    "native_ui": "offline_fixture_passed",
+    "live_runtime": "not_run"
+  }
+}
