@@ -78,10 +78,12 @@ The system bundle and installed CLI were verified outside the UI:
 - Installed payload matched canonical Python core: PASS
 - oMLX discovery: 14 catalog entries, 3 target models available and unloaded
 
-Computer Use could not observe or drive the native app window. Enabling the VS
-Code setting `chat.agentHost.computerUse.enabled` made the integration available,
-but macOS TCC still reported that the dedicated hidden helper identity,
-`/Users/naga/.copilot/computer-use/Copilot Computer Use.app`, lacked both
-Accessibility and Screen Recording. Visual launch/Finder/Dock/Cmd-Tab checks
-therefore remain `NOT RUN`; the screenshot-supplied app icon is not treated as
-launch verification.
+Computer Use later launched and drove the native app successfully after the
+dedicated hidden helper identity
+`/Users/naga/.copilot/computer-use/Copilot Computer Use.app` received
+Accessibility and Screen Recording. It selected all three target models,
+inspected the Memory and Runtime tabs, clicked each native Load confirmation,
+and ran Doctor after restoration. See
+`reports/native-ui/2026-12-12-computer-use-smoke.md` for the UI evidence and
+documented usability gaps. Finder, Dock, and Command-Tab appearance remain
+separate visual checks.

@@ -19,14 +19,19 @@ are integrated into the canonical repository under
   `macos/SplashControl/Resources/AppIcon/`; packaging verifies its checksums and
   registers the ICNS before signing.
 - A fresh staged bundle passed plist, ICNS, strict-signature, and temporary-home
-  install checks. Native Finder/Dock/Cmd-Tab inspection remains blocked by the
-  host Computer Use platform permission; see the
+  install checks. Native app launch/AX inspection passed; Finder/Dock/Cmd-Tab
+  appearance remains unrun; see the
   [app icon report](reports/native-ui/2026-12-12-app-icon.md).
-- A shared 70% expert + PLE-on request is fixture-tested for Qwen4, Inkling and
-  dense Qwen3.8 at 32,768 tokens; unsupported fields become inert rather than
-  blocking save or load. Live 32K residency remains untested.
+- A shared 70% expert + PLE-on request passed fixture and live 32K launch for
+  Qwen4, Inkling and dense Qwen3.8; unsupported fields remain inert rather than
+  blocking save or load. Runtime expert-slot/PLE residency counters remain
+  unverified.
+- Computer Use launched the installed app and completed native Load flows for
+  Qwen4, Inkling and dense Qwen3.8. The resulting UI usability evidence and
+  follow-up gaps are in
+  [reports/native-ui/2026-12-12-computer-use-smoke.md](reports/native-ui/2026-12-12-computer-use-smoke.md).
 
 See [independent verification](reports/verification/2026-12-12-audit.md) for the
 test matrix, findings, and remaining limits. The production setup still points
-to the real Splash launcher. Gate E registration and Gate F live validation
-remain pending.
+to the real Splash launcher after exact restoration. Permanent Gate E
+registration and broader Gate F residency/benchmark validation remain pending.
