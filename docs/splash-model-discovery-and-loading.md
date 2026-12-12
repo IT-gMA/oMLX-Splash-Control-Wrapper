@@ -5,11 +5,16 @@
 ## What changed
 
 Splash Control now discovers compatibility from the running oMLX server rather
-than a fixed list of checkpoints or model families. The native sidebar separates
-models assigned to Splash, eligible models without a saved Splash assignment,
-targets that need a DFlash2 draft, other models, and draft helpers. Overview
-shows the saved engine and the compatibility verdict separately, including the
-required draft repository when oMLX supplies one.
+than a fixed list of checkpoints or model families. The native sidebar is one
+searchable list of the models oMLX positively confirms can use Splash,
+including eligible models with no saved Splash assignment. Incompatible
+models, draft-only helpers, targets missing a required DFlash2 draft, virtual
+utilities, and unverified rows are hidden from the sidebar but remain visible
+in oMLX Admin and in the complete CLI catalog; hiding a row never unloads it,
+and a hidden loaded model still blocks a competing Load and can be unloaded
+from the detail area. Overview shows the saved engine and the compatibility
+verdict separately, including the required draft repository when oMLX
+supplies one.
 
 Discovery uses the exact model ID and the `splash` verdict in oMLX's
 `GET /admin/api/models` response. Native DFlash compatibility by itself does

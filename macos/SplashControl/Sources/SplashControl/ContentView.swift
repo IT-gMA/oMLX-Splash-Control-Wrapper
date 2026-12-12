@@ -90,6 +90,85 @@ struct ContentView: View {
     @ViewBuilder
     private var detail: some View {
         if let selected = model.selectedModel {
+            selectedDetail(selected)
+        } else {
+            VStack(spacing: 0) {
+                if !model.blockingModels.isEmpty { modelBlockers }
+                if let hidden = model.hiddenLoadedModel {
+                    hiddenLoadedRecovery(hidden)
+                }
+                ContentUnavailableView(
+                    model.catalogAvailable ? "No Splash-compatible models" : "Model library unavailable",
+                    systemImage: "server.rack",
+                    description: Text(model.catalogAvailable
+                        ? "oMLX reports no model that can use Splash. Other models remain available in oMLX Admin."
+                        : "The companion could not read a live oMLX catalog. Refresh to try again.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HStack(spacing: 12) {
+                    Button {
+                        Task { await model.refreshModels() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    Button {
+                        Task { await model.runDoctor() }
+                    } label: {
+                        Label("Run doctor", systemImage: "stethoscope")
+                    }
+                    Button("Check upstream releases") { Task { await model.checkUpdates() } }
+                        .disabled(model.busy)
+                }
+                .padding(.bottom, 24)
+                if !model.updateObject.isEmpty || !model.doctorObject.isEmpty {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if !model.updateObject.isEmpty { JSONBlock(value: model.updateObject) }
+                            if !model.doctorObject.isEmpty { JSONBlock(value: model.doctorObject) }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 20)
+                    }
+                    .frame(maxHeight: 320)
+                }
+            }
+            .toolbar {
+                Button {
+                    Task { await model.refreshModels() }
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func hiddenLoadedRecovery(_ hidden: ModelSummary) -> some View {
+        GroupBox {
+            HStack(spacing: 12) {
+                Label("Loaded in oMLX but not Splash-compatible", systemImage: "exclamationmark.circle")
+                    .font(.headline)
+                Text(hidden.displayName).lineLimit(1)
+                Spacer(minLength: 12)
+                if model.pendingUnloads.contains(hidden.id) {
+                    Text("Unloading in oMLX").foregroundStyle(.secondary)
+                } else if hidden.loading {
+                    Text("Loading in oMLX").foregroundStyle(.secondary)
+                } else {
+                    Button("Stop & Unload…") { model.confirmation = .unload(hidden) }
+                        .accessibilityLabel("Stop and unload \(hidden.displayName)")
+                        .disabled(model.busy || model.offline || !model.catalogAvailable)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func selectedDetail(_ selected: ModelSummary) -> some View {
             VStack(spacing: 0) {
                 DetailHeader(model: selected)
                 Divider()
@@ -170,20 +249,6 @@ struct ContentView: View {
                     }
                 }
             }
-        } else {
-            ContentUnavailableView(
-                "No oMLX model selected",
-                systemImage: "server.rack",
-                description: Text("The companion is read-only until the oMLX catalog is available.")
-            )
-            .toolbar {
-                Button {
-                    Task { await model.refreshModels() }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-            }
-        }
     }
 }
 
@@ -249,19 +314,23 @@ private struct SidebarView: View {
     @ObservedObject var model: DashboardModel
 
     var body: some View {
-        let rows = Dictionary(grouping: model.visibleModels, by: \.catalogGroup)
         VStack(spacing: 0) {
             TextField("Search models", text: $model.searchText)
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.large)
                 .padding(10)
             Divider()
-            List(selection: $model.selectedID) {
-                ForEach(ModelSummary.CatalogGroup.allCases, id: \.self) { group in
-                    modelSection(title: group.rawValue, values: rows[group, default: []])
+            if model.visibleModels.isEmpty {
+                sidebarEmptyState
+            } else {
+                List(selection: $model.selectedID) {
+                    ForEach(model.visibleModels) { item in
+                        ModelRow(model: item)
+                            .tag(item.id)
+                    }
                 }
+                .listStyle(.sidebar)
             }
-            .listStyle(.sidebar)
             Divider()
             HStack {
                 Image(systemName: "circle.fill")
@@ -295,14 +364,25 @@ private struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func modelSection(title: String, values: [ModelSummary]) -> some View {
-        if !values.isEmpty {
-            Section(title) {
-                ForEach(values) { item in
-                    ModelRow(model: item)
-                        .tag(item.id)
-                }
-            }
+    private var sidebarEmptyState: some View {
+        if !model.catalogAvailable {
+            ContentUnavailableView(
+                "Model library unavailable",
+                systemImage: "server.rack",
+                description: Text("Refresh to read the live oMLX catalog.")
+            )
+        } else if model.eligibleModels.isEmpty {
+            ContentUnavailableView(
+                "No Splash-compatible models",
+                systemImage: "wave",
+                description: Text("oMLX reports no model that can use Splash.")
+            )
+        } else {
+            ContentUnavailableView(
+                "No matching Splash models",
+                systemImage: "magnifyingglass",
+                description: Text("No Splash-compatible model matches your search.")
+            )
         }
     }
 }
@@ -314,9 +394,9 @@ private struct ModelRow: View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(model.isSplashEligible ? Color.teal.opacity(0.18) : Color.secondary.opacity(0.12))
-                Image(systemName: model.isSplashEligible ? "bolt.horizontal.circle" : "cpu")
-                    .foregroundStyle(model.isSplashEligible ? Color.teal : .secondary)
+                    .fill(Color.teal.opacity(0.18))
+                Image(systemName: "bolt.horizontal.circle")
+                    .foregroundStyle(Color.teal)
             }
             .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 2) {

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SplashControl
 
@@ -44,6 +45,31 @@ struct CoreBridgeTests {
     }
 
     @Test
+    func helpGuideCoversCoreTopicsAndSearchesCaseInsensitively() {
+        let ids = HelpGuide.topics.map(\.id)
+        #expect(ids.contains("sidebar"))
+        #expect(ids.contains("memory"))
+        #expect(ids.contains("lifecycle"))
+        #expect(ids.contains("troubleshooting"))
+        #expect(Set(ids).count == ids.count)
+        #expect(HelpGuide.topics.allSatisfy { !$0.title.isEmpty && !$0.body.isEmpty })
+
+        #expect(HelpGuide.topics(matching: "").count == HelpGuide.topics.count)
+        #expect(HelpGuide.topics(matching: "DRAFT").map(\.id).contains("sidebar"))
+        #expect(HelpGuide.topics(matching: "unload").map(\.id).contains("lifecycle"))
+        #expect(HelpGuide.topics(matching: "no-such-topic-xyz").isEmpty)
+    }
+
+    @Test
+    func helpGuideShowsOnlyTheTwoDetectedVersions() {
+        #expect(HelpGuide.versionLine(omlx: " 0.9.1rc2 ", splash: "2.1.3")
+            == "Detected on this Mac: oMLX 0.9.1rc2 + Splash 2.1.3.")
+        #expect(HelpGuide.versionLine(omlx: nil, splash: "2.1.3") == nil)
+        #expect(HelpGuide.versionLine(omlx: "0.9.1rc2", splash: nil) == nil)
+        #expect(HelpGuide.versionLine(omlx: "0.9.1rc2", splash: " \n ") == nil)
+    }
+
+    @Test
     func unloadPreservesExactModelIDAndUsesOfficialLifecycleCommand() {
         #expect(CoreCommand.unload(model: "Native / Model").arguments
             == ["unload", "--model", "Native / Model", "--stop-active", "--json"])
@@ -75,21 +101,12 @@ struct CoreBridgeTests {
         #expect(model.id == "Exact Model")
         #expect(model.isSplash)
         #expect(model.loaded)
-        #expect(model.catalogGroup == .splashAssigned)
         #expect(model.splashEligibility == nil)
     }
 
     @Test
-    func groupsDiscoveredEligibilityWithoutChangingEngineAssignment() throws {
-        let groups: [(String, ModelSummary.CatalogGroup)] = [
-            ("eligible", .splashEligible),
-            ("draft_required", .needsDraft),
-            ("ineligible", .other),
-            ("unknown", .other),
-            ("helper", .helpers),
-            ("new_upstream_state", .other),
-        ]
-        for (state, group) in groups {
+    func parsesDiscoveredEligibilityWithoutChangingEngineAssignment() throws {
+        for state in ["eligible", "draft_required", "ineligible", "unknown", "helper", "new_upstream_state"] {
             let model = try #require(ModelSummary.parse([
                 "id": "Future Model",
                 "splash_eligibility": [
@@ -98,7 +115,6 @@ struct CoreBridgeTests {
                     "draft_repo": "org/exact-draft",
                 ],
             ]))
-            #expect(model.catalogGroup == group)
             #expect(model.engine == nil)
             #expect(!model.isSplash)
             #expect(model.isSplashEligible == (state == "eligible"))
@@ -112,8 +128,213 @@ struct CoreBridgeTests {
             "splash_eligibility": ["state": "draft_required", "reason": "Draft missing."],
         ]))
         #expect(assignedWithoutDraft.isSplash)
-        #expect(assignedWithoutDraft.catalogGroup == .needsDraft)
         #expect(!assignedWithoutDraft.isSplashEligible)
+    }
+
+    private func fixture(_ id: String, state: String? = nil, engine: String? = nil,
+                         loaded: Bool = false, virtual: Bool = false) throws -> ModelSummary {
+        var row: [String: Any] = [
+            "id": id,
+            "display_name": id,
+            "model_format": "safetensors",
+            "loaded": loaded,
+            "virtual": virtual,
+        ]
+        if let engine { row["settings"] = ["external_engine": engine] }
+        if let state { row["splash_eligibility"] = ["state": state, "reason": "oMLX evidence."] }
+        return try #require(ModelSummary.parse(row))
+    }
+
+    @MainActor
+    @Test
+    func sidebarShowsOnlyLiveEligibleRowsFromMixedCatalog() throws {
+        let dashboard = DashboardModel()
+        let rows = [
+            try fixture("acme/Zephyr-9B-oQ4", state: "eligible"),
+            try fixture("acme/Assigned-Eligible", state: "eligible", engine: "splash"),
+            try fixture("acme/Assigned-But-Stale", state: "ineligible", engine: "splash"),
+            try fixture("acme/Needs-Draft", state: "draft_required"),
+            try fixture("acme/Draft-Helper", state: "helper"),
+            try fixture("acme/Unknown-Verdict", state: "unknown"),
+            try fixture("acme/Missing-Verdict"),
+            try fixture("MarkItDown", state: "eligible", loaded: true, virtual: true),
+        ]
+        dashboard.applyCatalog(source: "omlx_discovery", rows: rows)
+
+        #expect(dashboard.catalogAvailable)
+        #expect(dashboard.eligibleModels.map(\.id) == ["acme/Assigned-Eligible", "acme/Zephyr-9B-oQ4"])
+        #expect(dashboard.visibleModels.map(\.id) == dashboard.eligibleModels.map(\.id))
+        #expect(dashboard.models.count == rows.count)
+        #expect(dashboard.selectedID == "acme/Assigned-Eligible")
+        #expect(dashboard.selectedModel?.id == "acme/Assigned-Eligible")
+    }
+
+    @MainActor
+    @Test
+    func searchFiltersEligibleRowsWithoutChangingSelectionOrDrafts() throws {
+        let dashboard = DashboardModel()
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture("acme/Zephyr-9B-oQ4", state: "eligible"),
+            try fixture("acme/Quasar-3B-oQ4", state: "eligible"),
+            try fixture("acme/Hidden-Model", state: "ineligible"),
+        ])
+        dashboard.selectedID = "acme/Quasar-3B-oQ4"
+        dashboard.expertMode = "Percentage"
+        dashboard.expertPercent = 42
+
+        dashboard.searchText = "hidden"
+        #expect(dashboard.visibleModels.isEmpty)
+        #expect(dashboard.selectedID == "acme/Quasar-3B-oQ4")
+        #expect(dashboard.expertMode == "Percentage")
+        #expect(dashboard.expertPercent == 42)
+
+        dashboard.searchText = "ZEPHYR"
+        #expect(dashboard.visibleModels.map(\.id) == ["acme/Zephyr-9B-oQ4"])
+        #expect(dashboard.selectedID == "acme/Quasar-3B-oQ4")
+
+        dashboard.searchText = ""
+        #expect(dashboard.visibleModels.count == 2)
+        #expect(dashboard.selectedID == "acme/Quasar-3B-oQ4")
+    }
+
+    @MainActor
+    @Test
+    func selectionFallsBackWhenSelectedModelLosesEligibility() throws {
+        let dashboard = DashboardModel()
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture("acme/Zephyr-9B-oQ4", state: "eligible"),
+            try fixture("acme/Quasar-3B-oQ4", state: "eligible"),
+        ])
+        dashboard.selectedID = "acme/Quasar-3B-oQ4"
+        dashboard.expertMode = "Percentage"
+
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture("acme/Zephyr-9B-oQ4", state: "eligible"),
+            try fixture("acme/Quasar-3B-oQ4", state: "ineligible"),
+        ])
+        #expect(dashboard.selectedID == "acme/Zephyr-9B-oQ4")
+        #expect(dashboard.selectedModel?.id == "acme/Zephyr-9B-oQ4")
+        #expect(dashboard.expertMode == "Inherit")
+        #expect(!dashboard.canLoad("acme/Quasar-3B-oQ4"))
+
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture("acme/Zephyr-9B-oQ4", state: "ineligible"),
+        ])
+        #expect(dashboard.selectedID == nil)
+        #expect(dashboard.selectedModel == nil)
+        #expect(dashboard.eligibleModels.isEmpty)
+    }
+
+    @MainActor
+    @Test
+    func offlineAndFailedRefreshHideStaleRowsUntilLiveCatalogReturns() throws {
+        let dashboard = DashboardModel()
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture("acme/Zephyr-9B-oQ4", state: "eligible"),
+        ])
+        #expect(dashboard.selectedModel != nil)
+
+        dashboard.applyCatalog(source: "offline_settings", rows: [
+            try fixture("acme/Zephyr-9B-oQ4", state: "eligible"),
+        ])
+        #expect(!dashboard.catalogAvailable)
+        #expect(dashboard.offline)
+        #expect(dashboard.eligibleModels.isEmpty)
+        #expect(dashboard.visibleModels.isEmpty)
+        #expect(dashboard.selectedID == nil)
+        #expect(dashboard.selectedModel == nil)
+        #expect(!dashboard.canLoad("acme/Zephyr-9B-oQ4"))
+
+        dashboard.invalidateCatalog()
+        #expect(!dashboard.catalogAvailable)
+        #expect(dashboard.selectedModel == nil)
+
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture("acme/Zephyr-9B-oQ4", state: "eligible"),
+        ])
+        #expect(dashboard.catalogAvailable)
+        #expect(dashboard.selectedID == "acme/Zephyr-9B-oQ4")
+        #expect(dashboard.selectedModel?.id == "acme/Zephyr-9B-oQ4")
+    }
+
+    @MainActor
+    @Test
+    func malformedLiveCatalogIsUnavailableButAnEmptyCatalogIsValid() async throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("catalog-fixture")
+        let dashboard = DashboardModel(bridge: CoreBridge(executableURL: executable))
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture("acme/Zephyr-9B-oQ4", state: "eligible"),
+        ])
+
+        try """
+        #!/bin/sh
+        printf '%s\\n' '{"source":"omlx_discovery","models":{}}'
+        """.write(to: executable, atomically: false, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        await dashboard.refreshModels()
+        #expect(!dashboard.catalogAvailable)
+        #expect(dashboard.visibleModels.isEmpty)
+        #expect(dashboard.selectedID == nil)
+        #expect(dashboard.errorMessage != nil)
+
+        try """
+        #!/bin/sh
+        printf '%s\\n' '{"source":"omlx_discovery","models":[]}'
+        """.write(to: executable, atomically: false, encoding: .utf8)
+        await dashboard.refreshModels()
+        #expect(dashboard.catalogAvailable)
+        #expect(dashboard.visibleModels.isEmpty)
+        #expect(dashboard.errorMessage == nil)
+    }
+
+    @MainActor
+    @Test
+    func inspectionTargetSurvivesRefreshUnlessItsSelectionOrEngineChanges() throws {
+        let dashboard = DashboardModel()
+        let target = try fixture("acme/Zephyr-9B-oQ4", state: "eligible")
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [target])
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture(target.id, state: "eligible", loaded: true),
+        ])
+        #expect(dashboard.isCurrentInspectionTarget(target))
+
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture(target.id, state: "eligible", engine: "splash", loaded: true),
+        ])
+        #expect(!dashboard.isCurrentInspectionTarget(target))
+
+        let assigned = try #require(dashboard.selectedModel)
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture(target.id, state: "ineligible", engine: "splash", loaded: true),
+        ])
+        #expect(!dashboard.isCurrentInspectionTarget(assigned))
+    }
+
+    @MainActor
+    @Test
+    func hiddenLoadedModelStaysRecoverableAndBlocksCompetingLoads() throws {
+        let dashboard = DashboardModel()
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture("acme/Zephyr-9B-oQ4", state: "eligible"),
+            try fixture("acme/Hidden-Loaded", state: "ineligible", loaded: true),
+            try fixture("MarkItDown", state: "ineligible", loaded: true, virtual: true),
+        ])
+
+        #expect(dashboard.hiddenLoadedModel?.id == "acme/Hidden-Loaded")
+        #expect(dashboard.presentKnownBlockers(for: dashboard.eligibleModels[0]))
+        #expect(dashboard.blockingModels.map(\.id) == ["acme/Hidden-Loaded"])
+
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [
+            try fixture("acme/Hidden-Loaded", state: "ineligible", loaded: true),
+            try fixture("MarkItDown", state: "ineligible", loaded: true, virtual: true),
+        ])
+        #expect(dashboard.eligibleModels.isEmpty)
+        #expect(dashboard.selectedModel == nil)
+        #expect(dashboard.hiddenLoadedModel?.id == "acme/Hidden-Loaded")
     }
 
     @MainActor
@@ -130,17 +351,16 @@ struct CoreBridgeTests {
             "id": "Future GGUF", "settings": ["external_engine": "splash"],
         ]))
         let dashboard = DashboardModel()
-        dashboard.models = [gguf, safetensors]
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [gguf, safetensors])
 
-        #expect(!dashboard.canLoad(gguf.id))
-        dashboard.offline = false
         #expect(dashboard.canLoad(gguf.id))
         #expect(dashboard.canLoad(safetensors.id))
         #expect(!gguf.needsSavedSplashAssignment)
         #expect(safetensors.needsSavedSplashAssignment)
         #expect(dashboard.settingsFingerprint == nil)
 
-        dashboard.models = [assignedWithoutEligibility]
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [assignedWithoutEligibility])
         #expect(!dashboard.canLoad(gguf.id))
+        #expect(!dashboard.canLoad(assignedWithoutEligibility.id))
     }
 }

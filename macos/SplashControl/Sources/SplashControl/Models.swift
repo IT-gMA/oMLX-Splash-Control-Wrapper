@@ -34,14 +34,6 @@ struct SplashEligibility: Hashable, Sendable {
 }
 
 struct ModelSummary: Identifiable, Hashable, Sendable {
-    enum CatalogGroup: String, CaseIterable {
-        case splashAssigned = "Splash assigned"
-        case splashEligible = "Splash eligible"
-        case needsDraft = "Needs DFlash2 draft"
-        case other = "Other models"
-        case helpers = "Draft helpers"
-    }
-
     let id: String
     let displayName: String
     let path: String
@@ -58,15 +50,6 @@ struct ModelSummary: Identifiable, Hashable, Sendable {
     var isSplashEligible: Bool { !isVirtual && splashEligibility?.state == .eligible }
     var canInspectSplashPolicy: Bool { isSplash || isSplashEligible }
     var needsSavedSplashAssignment: Bool { !isSplash && (engine != nil || format != "gguf") }
-
-    var catalogGroup: CatalogGroup {
-        switch splashEligibility?.state {
-        case .helper: return .helpers
-        case .draftRequired: return .needsDraft
-        case .eligible where !isSplash: return .splashEligible
-        default: return isSplash ? .splashAssigned : .other
-        }
-    }
 
     static func parse(_ value: Any) -> ModelSummary? {
         guard let object = value as? [String: Any],

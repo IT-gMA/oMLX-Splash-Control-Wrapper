@@ -10,9 +10,12 @@ Companion version: `0.1.0`.
 
 ## Main window
 
-- **Sidebar** — searchable model library grouped into Splash models and other
-  engines. Exact oMLX model IDs are shown; display names are never used as
-  identity. Native/other-engine models are read-only.
+- **Sidebar** — one searchable list of the models the running oMLX server
+  positively confirms can use Splash, including eligible models with no saved
+  Splash assignment. Incompatible models, draft helpers, targets missing a
+  required draft, virtual utilities, and unverified rows are hidden here but
+  remain visible in oMLX Admin; hiding a row never unloads it. Exact oMLX
+  model IDs are shown; display names are never used as identity.
 - **Overview** — exact ID, engine, format, architecture, checkpoint path,
   capability evidence (routed experts / PLE table), and exact byte counts from
   bounded checkpoint-header inspection.

@@ -202,9 +202,13 @@ see [installation and rollback](docs/rollback.md).
 Open **Splash Control.app** and select an exact oMLX model from the searchable
 library.
 
-- **Model library:** discovers Splash-compatible checkpoints and separate draft
-  helpers from the running oMLX server. It shows when a target still needs a
-  matching DFlash2 draft. Load requires live Splash eligibility. oMLX routes
+- **Model library:** one searchable list of the checkpoints the running oMLX
+  server positively confirms can use Splash, including eligible models with no
+  saved Splash assignment. Incompatible models, draft-only helpers, targets
+  missing a required DFlash2 draft, virtual utilities, and unverified rows stay
+  hidden here but remain visible in oMLX Admin; hiding a row never unloads it,
+  and a hidden loaded model still blocks a competing Load and can be unloaded
+  from the detail area. Load requires live Splash eligibility. oMLX routes
   eligible GGUF models with no saved assignment automatically; when an explicit
   assignment is needed, Load asks before saving it through oMLX. The app does
   not download drafts.

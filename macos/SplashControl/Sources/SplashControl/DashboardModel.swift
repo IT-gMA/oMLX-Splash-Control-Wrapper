@@ -38,6 +38,7 @@ final class DashboardModel: ObservableObject {
     @Published private(set) var pendingUnloads: Set<String> = []
     @Published private(set) var lifecycleOperation: LifecycleOperation?
     @Published var offline = true
+    @Published private(set) var catalogAvailable = false
     @Published var inheritanceApproved = false
     @Published var settingsFingerprint: String?
     @Published var feedback: String?
@@ -45,6 +46,7 @@ final class DashboardModel: ObservableObject {
     @Published var updateObject: [String: Any] = [:]
 
     private var bridge: CoreBridge?
+    private var catalogGeneration = 0
 
     init(bridge: CoreBridge? = nil) {
         self.bridge = bridge
@@ -54,20 +56,93 @@ final class DashboardModel: ObservableObject {
     }
 
     var selectedModel: ModelSummary? {
-        models.first { $0.id == selectedID }
+        guard catalogAvailable, let selectedID else { return nil }
+        return eligibleModels.first { $0.id == selectedID }
+    }
+
+    func isCurrentInspectionTarget(_ target: ModelSummary) -> Bool {
+        guard let selectedModel else { return false }
+        return selectedModel.id == target.id && selectedModel.engine == target.engine
+    }
+
+    var eligibleModels: [ModelSummary] {
+        guard catalogAvailable else { return [] }
+        return Self.displayOrder(models.filter(\.isSplashEligible))
     }
 
     var visibleModels: [ModelSummary] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered = query.isEmpty ? models : models.filter {
+        guard !query.isEmpty else { return eligibleModels }
+        return eligibleModels.filter {
             $0.id.localizedCaseInsensitiveContains(query)
                 || $0.displayName.localizedCaseInsensitiveContains(query)
         }
-        return filtered.sorted { lhs, rhs in
+    }
+
+    var hiddenLoadedModel: ModelSummary? {
+        guard catalogAvailable else { return nil }
+        let eligibleIDs = Set(eligibleModels.map(\.id))
+        return Self.displayOrder(models.filter {
+            !eligibleIDs.contains($0.id) && !$0.isVirtual && ($0.loaded || $0.loading)
+        }).first
+    }
+
+    static func displayOrder(_ values: [ModelSummary]) -> [ModelSummary] {
+        values.sorted { lhs, rhs in
             if lhs.loaded != rhs.loaded { return lhs.loaded }
             if lhs.isSplash != rhs.isSplash { return lhs.isSplash }
             return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
         }
+    }
+
+    func applyCatalog(source: String?, rows: [ModelSummary]) {
+        catalogGeneration += 1
+        models = rows
+        catalogAvailable = source == "omlx_discovery"
+        offline = !catalogAvailable
+        if catalogAvailable {
+            pendingUnloads.subtract(models.filter { $0.loadKnown && !$0.loaded }.map(\.id))
+            let blockedIDs = Set(blockingModels.map(\.id))
+            blockingModels = models.filter { blockedIDs.contains($0.id) && ($0.loaded || $0.loading) }
+        } else {
+            blockingModels = []
+        }
+        if let selected = models.first(where: { $0.id == selectedID }),
+           selected.loadKnown,
+           !selected.loaded,
+           let feedback,
+           feedback.contains("is loaded in oMLX") {
+            self.feedback = "\(selected.displayName) is idle; oMLX released it."
+        }
+        let eligible = eligibleModels
+        if selectedID == nil || !eligible.contains(where: { $0.id == selectedID }) {
+            let previous = selectedID
+            selectedID = eligible.first?.id
+            if previous != selectedID {
+                inspection = nil
+                runtimeObject = [:]
+                settingsFingerprint = nil
+                expertMode = "Inherit"
+                pleMode = "Inherit"
+                inheritanceApproved = false
+                if confirmation != nil { confirmation = nil }
+            }
+        }
+    }
+
+    func invalidateCatalog() {
+        catalogGeneration += 1
+        catalogAvailable = false
+        offline = true
+        selectedID = nil
+        inspection = nil
+        runtimeObject = [:]
+        settingsFingerprint = nil
+        expertMode = "Inherit"
+        pleMode = "Inherit"
+        inheritanceApproved = false
+        confirmation = nil
+        blockingModels = []
     }
 
     var dryRunCommand: CoreCommand? {
@@ -98,27 +173,32 @@ final class DashboardModel: ObservableObject {
     }
 
     func refreshModels() async {
-        await perform { bridge in
+        let generation = catalogGeneration + 1
+        catalogGeneration = generation
+        do {
+            guard let bridge else {
+                if generation == catalogGeneration { invalidateCatalog() }
+                errorMessage = BridgeError.executableUnavailable.localizedDescription
+                return
+            }
+            operationsInProgress += 1
+            errorMessage = nil
+            defer { operationsInProgress -= 1 }
             let object = try await bridge.run(CoreCommand(arguments: ["catalog", "--json"]))
-            self.offline = (object["source"] as? String) != "omlx_discovery"
-            let rows = object["models"] as? [Any] ?? []
-            self.models = rows.compactMap(ModelSummary.parse)
-            self.statusObject = object
-            if !self.offline {
-                self.pendingUnloads.subtract(self.models.filter { $0.loadKnown && !$0.loaded }.map(\.id))
-                let blockedIDs = Set(self.blockingModels.map(\.id))
-                self.blockingModels = self.models.filter { blockedIDs.contains($0.id) && ($0.loaded || $0.loading) }
+            guard generation == catalogGeneration, !Task.isCancelled else { return }
+            guard let source = object["source"] as? String,
+                  source == "omlx_discovery" || source == "offline_settings",
+                  let rows = object["models"] as? [[String: Any]] else {
+                throw BridgeError.invalidJSON
             }
-            if let selected = self.selectedModel,
-               selected.loadKnown,
-               !selected.loaded,
-               let feedback = self.feedback,
-               feedback.contains("is loaded in oMLX") {
-                self.feedback = "\(selected.displayName) is idle; oMLX released it."
-            }
-            if self.selectedID == nil || !self.models.contains(where: { $0.id == self.selectedID }) {
-                self.selectedID = self.models.first?.id
-            }
+            statusObject = object
+            applyCatalog(source: source, rows: rows.compactMap(ModelSummary.parse))
+        } catch is CancellationError {
+            return
+        } catch {
+            guard generation == catalogGeneration, !Task.isCancelled else { return }
+            invalidateCatalog()
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -133,7 +213,7 @@ final class DashboardModel: ObservableObject {
         await perform { bridge in
             let object = try await bridge.run(.inspect(model: model.id))
             let policy = try await bridge.run(CoreCommand(arguments: ["policy", "--model", model.id, "--json"]))
-            guard self.selectedID == model.id, !Task.isCancelled else { return }
+            guard self.isCurrentInspectionTarget(model), !Task.isCancelled else { return }
             self.inspection = InspectionSummary.parse(object)
             self.settingsFingerprint = policy["fingerprint"] as? String
             let saved = policy["preferences"] as? [String: Any] ?? [:]
@@ -155,7 +235,7 @@ final class DashboardModel: ObservableObject {
         guard let model = selectedModel, let command = dryRunCommand else { return }
         await perform { bridge in
             let object = try await bridge.run(command)
-            guard self.selectedID == model.id, !Task.isCancelled else { return }
+            guard self.isCurrentInspectionTarget(model), !Task.isCancelled else { return }
             self.inspection = InspectionSummary.parse(object)
             self.statusObject["last_dry_run"] = object
         }
@@ -246,12 +326,13 @@ final class DashboardModel: ObservableObject {
     }
 
     func refreshRuntime() async {
-        guard !offline, let bridge, let id = selectedID else { runtimeObject = [:]; return }
+        guard catalogAvailable, !offline, let bridge, let id = selectedID else { runtimeObject = [:]; return }
+        let generation = catalogGeneration
         do {
             let result = try await bridge.run(CoreCommand(arguments: ["status", "--model", id, "--json"]))
-            if !Task.isCancelled, id == selectedID { runtimeObject = result }
+            if !Task.isCancelled, id == selectedID, generation == catalogGeneration { runtimeObject = result }
         } catch {
-            if !Task.isCancelled, id == selectedID { runtimeObject = [:] }
+            if !Task.isCancelled, id == selectedID, generation == catalogGeneration { runtimeObject = [:] }
         }
     }
 
