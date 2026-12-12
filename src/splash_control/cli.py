@@ -174,6 +174,8 @@ def _configure_command(parser: argparse.ArgumentParser, name: str) -> None:
             "--dry-run", action="store_true", help="Resolve only; no state or load writes."
         )
         parser.add_argument("--reload", action="store_true", help="Explicitly unload an idle model before applying its saved policy.")
+        parser.add_argument("--assign-splash", action="store_true",
+                            help="Allow oMLX to save Splash as this model's engine if needed (may affect its active profile).")
         parser.add_argument(
             "--auto-activate",
             action="store_true",
@@ -351,12 +353,14 @@ def _serve_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[
             context,
             namespace.model,
             namespace.timeout,
+            assign_splash=namespace.assign_splash,
         )
     else:
         _require_live_wrapper(context)
     try:
         result = operations.checked_load(
-            context, namespace.model, _overrides(namespace), namespace.timeout, reload=namespace.reload
+            context, namespace.model, _overrides(namespace), namespace.timeout,
+            reload=namespace.reload, assign_splash=namespace.assign_splash,
         )
     except (ValueError, RuntimeError, OSError) as exc:
         if activation is not None and activation.get("changed"):

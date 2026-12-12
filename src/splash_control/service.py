@@ -131,7 +131,8 @@ def inspect_model(
 ) -> ModelInspection:
     """Resolve one exact model without launching a process or writing state."""
     omlx_home = Path(home).expanduser() if home is not None else Path.home() / ".omlx"
-    settings_document = load_model_settings(omlx_home / "model_settings.json")
+    settings_path = omlx_home / "model_settings.json"
+    settings_document = load_model_settings(settings_path) if settings_path.exists() else {"models": {}}
     profiles_document = load_model_profiles(omlx_home / "model_profiles.json")
     global_settings = _load_global_settings(omlx_home / "settings.json")
     warnings: list[str] = []
@@ -165,10 +166,17 @@ def inspect_model(
     except MetadataError as exc:
         raise InspectionError(str(exc)) from exc
     metadata = inspect_checkpoint(entry.model_path, model_id=model_id)
+    model_settings = entry.settings
+    if entry.splash_eligibility["state"] == "eligible":
+        # Preview a Splash launch without claiming or changing the saved route.
+        model_settings = {**model_settings, "external_engine": "splash"}
+        models = (companion_config or {}).get("models", {})
+        if model_id not in models and not overrides:
+            companion_config = {"models": {model_id: {"checkpoint_fingerprint": metadata.fingerprint}}}
     policy = resolve_policy(
         model_id=model_id,
         metadata=metadata,
-        model_settings=entry.settings,
+        model_settings=model_settings,
         companion_config=companion_config,
         overrides=overrides,
         global_settings=global_settings.get("integrations")

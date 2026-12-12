@@ -207,6 +207,35 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(request.method, "POST")
         self.assertEqual(request.data, b"{}")
 
+    def test_assign_splash_updates_only_the_exact_models_engine(self):
+        client = OMLXClient(OMLXEndpoint("http://127.0.0.1:8000", "fixture-token"))
+        model_id = "Vendor/Exact Model"
+        result = {
+            "success": True,
+            "model_id": model_id,
+            "settings": {"external_engine": "splash", "unrelated": "private-value"},
+        }
+        response = BytesIO(json.dumps(result).encode())
+        response.status = 200
+        with patch.object(client.opener, "open", return_value=response) as transport:
+            self.assertIsNone(client.assign_splash(model_id))
+
+        request = transport.call_args.args[0]
+        self.assertTrue(request.full_url.endswith("/admin/api/models/Vendor%2FExact%20Model/settings"))
+        self.assertEqual(request.method, "PUT")
+        self.assertEqual(request.get_header("Content-type"), "application/json")
+        self.assertEqual(json.loads(request.data), {"external_engine": "splash"})
+
+        for unexpected in (
+            {**result, "model_id": "Exact Model"},
+            {**result, "success": 1},
+            {**result, "settings": {"external_engine": "transformers", "unrelated": "private-value"}},
+        ):
+            with self.subTest(unexpected=unexpected), patch.object(client, "_request", return_value=unexpected):
+                with self.assertRaises(ClientError) as caught:
+                    client.assign_splash(model_id)
+                self.assertNotIn("private-value", str(caught.exception))
+
     def test_activity_uses_nested_pinned_schema(self):
         client = OMLXClient(OMLXEndpoint("http://127.0.0.1:8000", ""))
         with patch.object(client, "_request", return_value={"active_models": {"total_active_requests": 0}}):

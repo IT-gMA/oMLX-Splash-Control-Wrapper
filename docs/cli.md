@@ -59,8 +59,8 @@ Load one exact model through the existing oMLX Splash lifecycle.
 ```text
 usage: omlx-splash serve [-h] --model MODEL [--moe-ssd-offload VALUE]
                          [--ple-ssd-offload | --no-ple-ssd-offload]
-                         [--dry-run] [--reload] [--auto-activate]
-                         [--timeout TIMEOUT] [--json]
+                         [--dry-run] [--reload] [--assign-splash]
+                         [--auto-activate] [--timeout TIMEOUT] [--json]
 
 Load one exact model through the existing oMLX Splash lifecycle.
 
@@ -79,6 +79,8 @@ options:
   --dry-run             Resolve only; no state or load writes.
   --reload              Explicitly unload an idle model before applying its
                         saved policy.
+  --assign-splash       Allow oMLX to save Splash as this model's engine if
+                        needed (may affect its active profile).
   --auto-activate       Back up settings, activate the wrapper, restart idle
                         oMLX, and roll back on load failure.
   --timeout TIMEOUT     Maximum seconds to wait for the official oMLX load

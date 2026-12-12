@@ -8,7 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from splash_control import cli
+from splash_control import cli, operations
+from splash_control.client import ClientError
 from splash_control.config import save_config
 from splash_control.dispatcher import main as dispatcher_main
 from splash_control.managed import write_receipt
@@ -53,6 +54,55 @@ class CLITests(unittest.TestCase):
         for command in cli.COMMANDS:
             self.assertIn(command.dispatcher_name, help_text)
             self.assertIn(command.name, {item.name for item in cli.COMMANDS})
+
+    def test_catalog_projects_live_splash_eligibility_without_inferring_from_names_or_assignment(self):
+        splash = {"id": "splash", "compatible": True}
+        rows = [
+            {"id": "New checkpoint from a future family", "external_engines": [{"id": "other", "compatible": False}, splash]},
+            {"id": "Target needs its draft", "external_engines": [
+                {"id": "splash", "compatible": False, "reason": "Draft missing", "draft_repo": "org/draft-v2"},
+            ]},
+            {"id": "Supported-looking DFlash2 name", "is_helper": True, "external_engines": []},
+            {"id": "Target also used as another engine's draft", "is_helper": True, "external_engines": [splash]},
+            {"id": "Native DFlash only", "dflash_compatible": True, "external_engines": [
+                {"id": "splash", "compatible": False, "reason": "Unsupported format"},
+            ]},
+            {"id": "Utility", "source_type": "builtin", "external_engines": []},
+            {"id": "Other engine only", "external_engines": [{"id": "other", "compatible": True}]},
+            {"id": "Old schema", "settings": {"external_engine": "splash", "temperature": 0.5}},
+            {"id": "Malformed verdict", "external_engines": [{"id": "splash", "compatible": "true"}]},
+        ]
+        client = SimpleNamespace(models=lambda: {"models": rows})
+        result = operations.catalog(SimpleNamespace(client=lambda: client))
+        models = {model["id"]: model for model in result["models"]}
+
+        self.assertEqual(result["source"], "omlx_discovery")
+        self.assertEqual(
+            [model["splash_eligibility"]["state"] for model in models.values()],
+            ["eligible", "draft_required", "helper", "eligible", "ineligible", "ineligible", "ineligible", "unknown", "unknown"],
+        )
+        self.assertEqual(models[rows[0]["id"]]["settings"], {"external_engine": None})
+        self.assertEqual(models["Target needs its draft"]["splash_eligibility"], {
+            "state": "draft_required", "reason": "Draft missing", "draft_repo": "org/draft-v2",
+        })
+        self.assertEqual(models["Native DFlash only"]["splash_eligibility"]["reason"], "Unsupported format")
+        self.assertEqual(models["Old schema"]["settings"], {"external_engine": "splash"})
+        self.assertNotIn("external_engines", models[rows[0]["id"]])
+
+    def test_offline_catalog_keeps_assignment_but_cannot_verify_eligibility(self):
+        def offline():
+            raise ClientError("unavailable")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            (home / "model_settings.json").write_text(json.dumps({
+                "version": 3, "models": {"Saved Splash model": {"external_engine": "splash"}},
+            }))
+            result = operations.catalog(SimpleNamespace(client=offline, omlx_home=home))
+
+        self.assertEqual(result["source"], "offline_settings")
+        self.assertEqual(result["models"][0]["settings"], {"external_engine": "splash"})
+        self.assertEqual(result["models"][0]["splash_eligibility"]["state"], "unknown")
 
     def test_status_supplies_models_without_context_settings_or_legacy_receipt_values(self):
         model = "Exact Model"
@@ -130,7 +180,9 @@ class CLILiveServeTests(unittest.TestCase):
                 model_path=self.root / "checkpoint",
                 loaded=False,
                 is_loading=False,
+                model_format="safetensors",
                 settings={"external_engine": "splash"},
+                splash_eligibility={"state": "eligible", "reason": "oMLX confirmed"},
             ),
             metadata=SimpleNamespace(fingerprint="fingerprint"),
             policy=policy,
@@ -201,19 +253,75 @@ class CLILiveServeTests(unittest.TestCase):
 
         rollback.assert_called_once()
 
-    def test_load_refuses_unbound_policy_before_request(self):
-        from splash_control import operations
+    def test_load_refuses_stale_policy_before_request(self):
         context = cli.CLIContext()
         context.companion_home = self.control
         context.config_path = self.control / "config.json"
         context.omlx_home = self.omlx
         context.state_root = self.control / "runtime"
+        loaded = context.config(required=True)
+        loaded.document["models"]["Exact Model"] = {"checkpoint_fingerprint": "a" * 64}
+        save_config(context.config_path, loaded.document)
         with patch("splash_control.operations.verify_engine"), patch(
             "splash_control.operations.inspect_model", return_value=self.result()
         ), patch.object(context, "client") as client:
             with self.assertRaisesRegex(ValueError, "save the policy"):
                 operations.checked_load(context, "Exact Model", {}, 5)
             client.return_value.load_model.assert_not_called()
+
+    def test_first_load_follows_eligibility_and_requires_consent_only_for_saved_assignment(self):
+        for model_format, verdict, consent, actions in (
+            ("gguf", "eligible", False, ["load"]),
+            ("safetensors", "eligible", True, ["assign", "load"]),
+            ("safetensors", "eligible", False, []),
+            ("gguf", "draft_required", True, []),
+            ("gguf", "unknown", True, []),
+        ):
+            with self.subTest(model_format=model_format, verdict=verdict, consent=consent):
+                context = cli.CLIContext()
+                context.companion_home = self.control
+                context.config_path = self.control / "config.json"
+                context.omlx_home = self.omlx
+                context.state_root = self.control / "runtime"
+                document = context.config(required=True).document
+                document["models"] = {}
+                save_config(context.config_path, document)
+                result = self.result()
+                result.entry.model_format = model_format
+                result.entry.settings = {}
+                result.entry.splash_eligibility = {"state": verdict, "reason": verdict}
+                result.metadata.fingerprint = "a" * 64
+                result.policy.argument_additions = ()
+                posts = []
+                exact_id = "Exact Model"
+
+                def assign(model):
+                    self.assertEqual(model, exact_id)
+                    posts.append("assign")
+                    result.entry.settings["external_engine"] = "splash"
+
+                client = SimpleNamespace(
+                    models=lambda: {"models": [{"id": exact_id, "loaded": "load" in posts}]},
+                    activity=lambda: {"total_active_requests": 0, "total_waiting_requests": 0},
+                    assign_splash=assign,
+                    load_model=lambda model: posts.append("load"),
+                )
+                receipt = {"recorded_at": float("inf"), "checkpoint_fingerprint": "a" * 64, "policy": []}
+                with patch.object(context, "client", return_value=client), patch(
+                    "splash_control.operations.verify_engine"
+                ), patch("splash_control.operations.inspect_model", return_value=result), patch(
+                    "splash_control.operations.receipt", return_value=receipt
+                ):
+                    if actions:
+                        answer = operations.checked_load(context, exact_id, {}, 5, assign_splash=consent)
+                        self.assertEqual(answer["state"], "loaded")
+                    else:
+                        with self.assertRaisesRegex(ValueError, "eligibility|assignment"):
+                            operations.checked_load(context, exact_id, {}, 5, assign_splash=consent)
+                self.assertEqual(posts, actions)
+                self.assertEqual(context.config(required=True).document["models"], (
+                    {exact_id: {"checkpoint_fingerprint": "a" * 64}} if actions else {}
+                ))
 
     def test_live_load_ignores_same_explicit_policy_for_unsupported_features(self):
         from splash_control import operations

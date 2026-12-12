@@ -112,6 +112,11 @@ class WrapperTests(unittest.TestCase):
         with self.assertRaisesRegex(LaunchError, "memory-fit"):
             self.plan()
 
+    def test_safetensors_cannot_implicitly_route_to_splash(self):
+        (self.home / "model_settings.json").write_text('{"version": 3, "models": {}}')
+        with self.assertRaisesRegex(LaunchError, "no longer routes to Splash"):
+            self.plan()
+
     def test_generated_split_gguf_uses_exact_source_and_stage_links(self):
         root = self.checkpoint.parent.parent
         source = self.checkpoint / "gguf"
@@ -174,6 +179,26 @@ class WrapperTests(unittest.TestCase):
             plan.argument_additions,
             ("--expert-memory", "23", "--ple-memory", "auto"),
         )
+        settings = self.home / "model_settings.json"
+        fingerprint = self.preferences["models"][self.model]["checkpoint_fingerprint"]
+        self.preferences["models"][self.model] = {"checkpoint_fingerprint": fingerprint}
+        for record in ({}, {self.model: {"external_engine": None}}, None):
+            with self.subTest(saved_settings=record):
+                if record is None:
+                    settings.unlink()
+                else:
+                    settings.write_text(json.dumps({"version": 3, "models": record}))
+                plan = self.plan(*arguments)
+                self.assertEqual(plan.argv[1:], arguments)
+                receipt = json.loads(receipt_path(self.runtime, self.model).read_bytes())
+                self.assertEqual(receipt["checkpoint_fingerprint"], fingerprint)
+                self.assertEqual(receipt["policy"], [])
+        settings.write_text(json.dumps({
+            "version": 3, "models": {self.model: {"external_engine": "transformers"}},
+        }))
+        with self.assertRaisesRegex(LaunchError, "no longer routes to Splash"):
+            self.plan(*arguments)
+
         staged_part = self.snapshot / "split" / names[0]
         staged_part.unlink()
         staged_part.symlink_to(source / names[1])

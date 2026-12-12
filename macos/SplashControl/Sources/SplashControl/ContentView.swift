@@ -15,7 +15,9 @@ struct ContentView: View {
         .task {
             await model.refreshModels()
         }
-        .task(id: model.selectedID) { await model.inspectSelected() }
+        .task(id: [model.selectedID, model.selectedModel?.engine, model.selectedModel?.splashEligibility?.state.rawValue]) {
+            await model.inspectSelected()
+        }
         .task(id: "\(model.activeTab):\(model.selectedID ?? ""):\(phase)") {
             guard model.activeTab == "Runtime", phase == .active else { return }
             while !Task.isCancelled {
@@ -45,7 +47,9 @@ struct ContentView: View {
             case .reload(let target):
                 Button("Save and reload") {
                     Task {
-                        if model.selectedID == target.id { await model.save(reload: true) }
+                        if model.selectedID == target.id {
+                            await model.save(reload: true, assignSplash: target.needsSavedSplashAssignment)
+                        }
                     }
                 }
             }
@@ -138,7 +142,7 @@ struct ContentView: View {
                     } label: {
                         Label("Dry Run", systemImage: "play.slash")
                     }
-                    .disabled(!selected.isSplash)
+                    .disabled(!selected.canInspectSplashPolicy)
                     if selected.loaded && !selected.isVirtual {
                         Button {
                             model.confirmation = .unload(selected)
@@ -162,7 +166,7 @@ struct ContentView: View {
                                 busy: model.lifecycleBusy(for: selected.id)
                             )
                         }
-                        .disabled(!selected.isSplash || selected.loading || model.offline || model.busy || model.settingsFingerprint == nil)
+                        .disabled(!model.canLoad(selected.id))
                     }
                 }
             }
@@ -225,10 +229,18 @@ enum ModelAction {
 
     var message: String {
         switch self {
-        case .load:
-            return "Splash Control will activate its wrapper and restart idle oMLX only if needed, then load this model using the saved MoE and PLE policy. Context stays owned by oMLX."
+        case .load(let target):
+            let activation = "Splash Control will activate its wrapper and restart idle oMLX only if needed."
+            if target.needsSavedSplashAssignment {
+                return "This saves Splash as the model’s external engine in oMLX, which may also update its active profile. \(activation)"
+            }
+            return "oMLX will load this model through Splash. \(activation)"
         case .unload: return "oMLX will stop any active requests for this model and release its memory."
-        case .reload: return "oMLX will reload the idle model using the saved MoE and PLE policy."
+        case .reload(let target):
+            if target.needsSavedSplashAssignment {
+                return "This saves Splash as the model’s external engine in oMLX, which may also update its active profile, and loads it with the selected memory policy."
+            }
+            return "oMLX will reload the idle model using the selected memory policy."
         }
     }
 }
@@ -237,6 +249,7 @@ private struct SidebarView: View {
     @ObservedObject var model: DashboardModel
 
     var body: some View {
+        let rows = Dictionary(grouping: model.visibleModels, by: \.catalogGroup)
         VStack(spacing: 0) {
             TextField("Search models", text: $model.searchText)
                 .textFieldStyle(.roundedBorder)
@@ -244,8 +257,9 @@ private struct SidebarView: View {
                 .padding(10)
             Divider()
             List(selection: $model.selectedID) {
-                modelSection(title: "Splash", values: model.visibleModels.filter(\.isSplash))
-                modelSection(title: "Other engines", values: model.visibleModels.filter { !$0.isSplash })
+                ForEach(ModelSummary.CatalogGroup.allCases, id: \.self) { group in
+                    modelSection(title: group.rawValue, values: rows[group, default: []])
+                }
             }
             .listStyle(.sidebar)
             Divider()
@@ -300,9 +314,9 @@ private struct ModelRow: View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(model.isSplash ? Color.teal.opacity(0.18) : Color.secondary.opacity(0.12))
-                Image(systemName: model.isSplash ? "bolt.horizontal.circle" : "cpu")
-                    .foregroundStyle(model.isSplash ? Color.teal : .secondary)
+                    .fill(model.isSplashEligible ? Color.teal.opacity(0.18) : Color.secondary.opacity(0.12))
+                Image(systemName: model.isSplashEligible ? "bolt.horizontal.circle" : "cpu")
+                    .foregroundStyle(model.isSplashEligible ? Color.teal : .secondary)
             }
             .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 2) {
@@ -360,13 +374,20 @@ private struct OverviewView: View {
             )
             KeyValueGrid(items: [
                 ("Exact ID", selected.id),
-                ("Engine", selected.engine),
+                ("Assigned engine", selected.engine ?? "No saved assignment"),
                 ("Format", model.inspection?.format ?? selected.format),
                 ("Architecture", model.inspection?.architecture ?? selected.architecture),
                 ("Path", model.inspection?.path ?? selected.path),
             ])
-            Divider()
+            if let eligibility = selected.splashEligibility {
+                Divider()
+                SectionHeader(title: "Splash compatibility", subtitle: eligibility.reason)
+                KeyValueGrid(items: [("Status", eligibility.state.label)] + (
+                    eligibility.draftRepo.map { [("Required draft", $0)] } ?? []
+                ))
+            }
             if let inspection = model.inspection {
+                Divider()
                 SectionHeader(title: "Capabilities", subtitle: inspection.fingerprint)
                 HStack(alignment: .top, spacing: 24) {
                     CapabilityColumn(title: "Routed experts", summary: inspection.moe)
@@ -378,7 +399,8 @@ private struct OverviewView: View {
                     ("Expert store", inspection.expertBytes?.readableBytes ?? "Unknown"),
                     ("PLE table", inspection.pleBytes?.readableBytes ?? (inspection.ple.state == "unsupported" ? "Not applicable" : "Unavailable")),
                 ])
-            } else {
+            } else if selected.canInspectSplashPolicy {
+                Divider()
                 ContentUnavailableView(
                     "Metadata not inspected",
                     systemImage: "doc.text.magnifyingglass",
@@ -498,14 +520,14 @@ private struct MemoryView: View {
                 } label: {
                     Label("Preview resolution", systemImage: "play.slash")
                 }
-                .disabled(model.selectedModel?.isSplash != true || model.busy)
+                .disabled(model.dryRunCommand == nil || model.busy)
             }
             Toggle("Use this model’s saved oMLX memory preferences", isOn: $model.inheritanceApproved)
                 .disabled(model.settingsFingerprint == nil || model.busy)
             HStack {
                 Button("Save for next load") { Task { await model.save() } }
                 Button("Reset companion override") { Task { await model.save(reset: true) } }
-                Button("Apply & Reload…", action: confirmReload).disabled(model.offline)
+                Button("Apply & Reload…", action: confirmReload).disabled(!model.canLoad(model.selectedID))
             }.disabled(model.settingsFingerprint == nil || model.busy)
             if model.inheritanceApproved {
                 Text("Saved oMLX off settings can request full residency on the next load.")
@@ -578,7 +600,7 @@ private struct LaunchView: View {
                 } label: {
                     Label("Dry Run", systemImage: "play.slash")
                 }
-                .disabled(model.selectedModel == nil)
+                .disabled(model.dryRunCommand == nil)
             }
             if let inspection = model.inspection {
                 Divider()

@@ -89,13 +89,16 @@ class OMLXClient:
         authority = "[::1]" if host == "::1" else host
         return cls(OMLXEndpoint(f"{scheme}://{authority}:{port}", api_key), timeout)
 
-    def _request(self, method: str, path: str, *, mutation: bool = False) -> Any:
+    def _request(
+        self, method: str, path: str, *, payload: dict[str, Any] | None = None
+    ) -> Any:
         headers = {"Accept": "application/json"}
         if self.endpoint.api_key:
             headers["Authorization"] = f"Bearer {self.endpoint.api_key}"
-        data = b"{}" if mutation else None
-        if mutation:
+        data = None
+        if payload is not None:
             headers["Content-Type"] = "application/json"
+            data = json.dumps(payload).encode()
         request = urllib.request.Request(
             f"{self.endpoint.base_url}{path}", data=data, headers=headers, method=method
         )
@@ -156,13 +159,27 @@ class OMLXClient:
 
     def load_model(self, model_id: str) -> Any:
         return self._request(
-            "POST", f"/admin/api/models/{quote(model_id, safe='')}/load", mutation=True
+            "POST", f"/admin/api/models/{quote(model_id, safe='')}/load", payload={}
         )
 
+    def assign_splash(self, model_id: str) -> None:
+        result = self._request(
+            "PUT", f"/admin/api/models/{quote(model_id, safe='')}/settings",
+            payload={"external_engine": "splash"},
+        )
+        settings = result.get("settings") if isinstance(result, dict) else None
+        if (
+            not isinstance(settings, dict)
+            or result.get("success") is not True
+            or result.get("model_id") != model_id
+            or settings.get("external_engine") != "splash"
+        ):
+            raise ClientError("oMLX did not confirm the Splash assignment for the selected model")
+
     def reload_models(self) -> Any:
-        return self._request("POST", "/admin/api/reload", mutation=True)
+        return self._request("POST", "/admin/api/reload", payload={})
 
     def unload_model(self, model_id: str) -> Any:
         return self._request(
-            "POST", f"/admin/api/models/{quote(model_id, safe='')}/unload", mutation=True
+            "POST", f"/admin/api/models/{quote(model_id, safe='')}/unload", payload={}
         )

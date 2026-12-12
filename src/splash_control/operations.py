@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from fcntl import flock, LOCK_EX, LOCK_NB
 from pathlib import Path
 
-from .catalog import load_model_settings
+from .catalog import is_virtual_model, load_model_settings, splash_eligibility, uses_splash_route
 from .client import ClientError
 from .activation import activate_for_load as activate_runtime, rollback_activation
 from .config import save_config
@@ -26,6 +26,7 @@ def public_row(row: dict) -> dict:
         settings = {}
     return {**{key: row[key] for key in allowed if key in row},
             "virtual": is_virtual_model(row),
+            "splash_eligibility": splash_eligibility(row),
             "settings": {"external_engine": settings.get("external_engine")}}
 
 
@@ -38,11 +39,6 @@ def public_server_status(status) -> dict:
 def public_pressure(pressure) -> dict:
     allowed = ("pressure_level", "current_bytes", "soft_bytes", "hard_bytes")
     return {key: pressure.get(key) for key in allowed} if isinstance(pressure, dict) else {}
-
-
-def is_virtual_model(row: dict) -> bool:
-    return (row.get("virtual") is True or row.get("source_type") == "builtin"
-            or str(row.get("model_path", "")).startswith("builtin://"))
 
 
 class LoadBlockedError(ValueError):
@@ -84,34 +80,36 @@ def registration(context) -> bool:
     return isinstance(configured, str) and launcher.is_file() and Path(configured).is_file() and launcher.samefile(configured)
 
 
-def activate_for_load(context, model, timeout):
+def _require_eligible(verdict):
+    if verdict["state"] != "eligible":
+        raise ValueError(f"Splash eligibility is not confirmed: {verdict['reason']}")
+
+
+def _load_target(context, client, model, loaded, assign_splash):
+    result = inspect_model(model, home=context.omlx_home, client=client,
+                           companion_config=loaded.document, require_live_discovery=True)
+    _require_eligible(result.entry.splash_eligibility)
+    if not uses_splash_route(result.entry.model_format, result.entry.settings) and not assign_splash:
+        raise ValueError("the model needs a saved Splash assignment; confirm with --assign-splash")
+    selected = loaded.document.get("models", {}).get(model)
+    if selected is not None and selected.get("checkpoint_fingerprint") != result.metadata.fingerprint:
+        raise ValueError("checkpoint changed or was never bound; inspect and save the policy again")
+    if result.entry.is_loading:
+        raise ValueError("oMLX is already loading this model")
+    if any(f.arguments and f.memory_fit == "unknown" for f in (result.policy.expert, result.policy.ple)):
+        raise ValueError("fully resident policy requires a verified fit")
+    return result
+
+
+def activate_for_load(context, model, timeout, *, assign_splash=False):
     loaded = context.config(required=True)
     if not loaded.document.get("enabled"):
         raise ValueError("the companion is disabled")
     verify_engine(Path(loaded.document["real_splash_path"]))
     client = context.client(timeout=timeout)
-    assert_no_other_models(client, model)
-    result = inspect_model(
-        model,
-        home=context.omlx_home,
-        client=client,
-        companion_config=loaded.document,
-        require_live_discovery=True,
-    )
-    if result.entry.settings.get("external_engine") != "splash":
-        raise ValueError("this model is not assigned to Splash")
-    selected = loaded.document.get("models", {}).get(model, {})
-    if selected.get("checkpoint_fingerprint") != result.metadata.fingerprint:
-        raise ValueError(
-            "inspect and save the policy for this exact checkpoint before loading"
-        )
-    if any(
-        feature.arguments and feature.memory_fit == "unknown"
-        for feature in (result.policy.expert, result.policy.ple)
-    ):
-        raise ValueError("fully resident policy requires a verified fit")
     with lifecycle_lock(context):
         assert_no_other_models(client, model)
+        _load_target(context, client, model, loaded, assign_splash)
         return activate_runtime(context, model, timeout)
 
 
@@ -153,7 +151,7 @@ def lifecycle_lock(context):
         os.close(fd)
 
 
-def checked_load(context, model, overrides, timeout, *, reload=False):
+def checked_load(context, model, overrides, timeout, *, reload=False, assign_splash=False):
     if not math.isfinite(timeout) or not 0 < timeout <= 1800:
         raise ValueError("timeout must be positive and at most 1800 seconds")
     loaded = context.config(required=True)
@@ -163,24 +161,18 @@ def checked_load(context, model, overrides, timeout, *, reload=False):
     client = context.client(timeout=timeout)
     with lifecycle_lock(context):
         assert_no_other_models(client, model)
-        result = inspect_model(model, home=context.omlx_home, client=client, companion_config=loaded.document,
-                               require_live_discovery=True)
-        if result.entry.settings.get("external_engine") != "splash":
-            raise ValueError("this model is not assigned to Splash")
-        selected = loaded.document.get("models", {}).get(model, {})
-        if selected.get("checkpoint_fingerprint") != result.metadata.fingerprint:
-            raise ValueError("inspect and save the policy for this exact checkpoint before loading")
+        result = _load_target(context, client, model, loaded, assign_splash)
+        needs_assignment = not uses_splash_route(result.entry.model_format, result.entry.settings)
         if overrides:
-            requested = resolve_policy(model_id=model, metadata=result.metadata, model_settings=result.entry.settings,
+            requested = resolve_policy(model_id=model, metadata=result.metadata,
+                                       model_settings={**result.entry.settings, "external_engine": "splash"},
                                        companion_config=loaded.document, overrides=overrides)
             if requested.argument_additions != result.policy.argument_additions:
                 raise ValueError("this oMLX load API cannot bind a transient override to one child; dry-run or save the policy first")
-        if result.entry.is_loading:
-            raise ValueError("oMLX is already loading this model")
         if result.entry.loaded and not reload:
+            if needs_assignment:
+                raise ValueError("unload the model before changing its oMLX engine")
             return {"state": "already_loaded", "model_id": model, "policy_verified": False}
-        if any(f.arguments and f.memory_fit == "unknown" for f in (result.policy.expert, result.policy.ple)):
-            raise ValueError("fully resident policy requires a verified fit")
         assert_idle(client)
         if result.entry.loaded and reload:
             _request_unload(client, model)
@@ -189,6 +181,15 @@ def checked_load(context, model, overrides, timeout, *, reload=False):
                 raise ValueError("unload is pending; no replacement load was requested")
             assert_idle(client)
         assert_no_other_models(client, model)
+        choices = loaded.document.setdefault("models", {})
+        if model not in choices:
+            choices[model] = {"checkpoint_fingerprint": result.metadata.fingerprint}
+            loaded = save_config(context.config_path, loaded.document, expected_fingerprint=loaded.fingerprint)
+        if needs_assignment:
+            client.assign_splash(model)
+            assigned = _load_target(context, client, model, loaded, False)
+            if assigned.entry.loaded or assigned.policy.argument_additions != result.policy.argument_additions:
+                raise ValueError("model loading state or Splash policy changed after assignment; inspect and retry")
         started = time.time()
         try:
             client.load_model(model)
@@ -201,6 +202,9 @@ def checked_load(context, model, overrides, timeout, *, reload=False):
                 assert_idle(client)
                 client.reload_models()
                 assert_no_other_models(client, model)
+                refreshed = _load_target(context, client, model, loaded, False)
+                if refreshed.policy.argument_additions != result.policy.argument_additions:
+                    raise ValueError("Splash policy changed during refresh; inspect and retry") from exc
                 client.load_model(model)
             else:
                 raise
@@ -265,9 +269,9 @@ def save_preferences(
             "inherit_approved": inherit,
         }
         choices[model] = proposed
-        result = inspect_model(model, home=context.omlx_home, client=context.client(), companion_config=loaded.document)
-        if result.entry.settings.get("external_engine") != "splash":
-            raise ValueError("only Splash models have companion preferences")
+        result = inspect_model(model, home=context.omlx_home, client=context.client(),
+                               companion_config=loaded.document, require_live_discovery=True)
+        _require_eligible(result.entry.splash_eligibility)
         if expert != "inherit" and result.metadata.moe.state == "unknown":
             raise ValueError("expert policy is unavailable for this checkpoint")
         if ple != "inherit" and result.metadata.ple.state == "unknown":

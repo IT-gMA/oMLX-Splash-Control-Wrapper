@@ -9,7 +9,14 @@ import tempfile
 import time
 from pathlib import Path
 
-from .catalog import load_model_profiles, load_model_settings, resolve_file_settings, splash_repo_id
+from .catalog import (
+    CatalogError,
+    load_model_profiles,
+    load_model_settings,
+    resolve_file_settings,
+    splash_repo_id,
+    uses_splash_route,
+)
 from .contracts import verify_engine
 from .launcher import LaunchError, LaunchPlan, _validate_real_binary, plan_launch, require_flag_value
 from .metadata import MetadataError, inspect_checkpoint, validate_checkpoint_provenance
@@ -101,14 +108,23 @@ def saved_launch(launcher: Path, arguments: tuple[str, ...], document: dict, hom
     settings_path = home / "settings.json"
     global_settings = _load_global_settings(settings_path)
     checkpoint = staged_checkpoint(Path(hub), staged, _model_roots(global_settings))
-    entry, _, _ = resolve_file_settings(model, load_model_settings(home / "model_settings.json"),
-                                        load_model_profiles(home / "model_profiles.json"))
-    if entry.get("external_engine") != "splash":
-        raise LaunchError("managed model is no longer assigned to Splash")
-    verify_engine(Path(real))
     metadata = inspect_checkpoint(checkpoint, model_id=model)
     if options.get("checkpoint_fingerprint") != metadata.fingerprint:
         raise LaunchError("checkpoint changed or was never bound; inspect and save the policy again")
+    try:
+        settings = load_model_settings(home / "model_settings.json")
+    except CatalogError as exc:
+        if not isinstance(exc.__cause__, FileNotFoundError):
+            raise
+        settings = {"models": {}}
+    entry = {}
+    if model in settings["models"]:
+        entry, _, _ = resolve_file_settings(
+            model, settings, load_model_profiles(home / "model_profiles.json")
+        )
+    if not uses_splash_route(metadata.format, entry):
+        raise LaunchError("managed model no longer routes to Splash")
+    verify_engine(Path(real))
     policy = resolve_policy(model_id=model, metadata=metadata, model_settings=entry,
                             companion_config=document, upstream_argv=arguments)
     if any(feature.arguments and feature.memory_fit == "unknown" for feature in (policy.expert, policy.ple)):

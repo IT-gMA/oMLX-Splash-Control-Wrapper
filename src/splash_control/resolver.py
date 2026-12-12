@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Mapping, Sequence
 
+from .catalog import uses_splash_route
 from .metadata import CheckpointMetadata
 
 _PERCENT = re.compile(r"^(\d+(?:\.\d+)?)%$")
@@ -537,10 +538,10 @@ def resolve_policy(
     if not isinstance(model_entry, Mapping):
         raise ResolutionError("companion_config_invalid", "companion model entry must be an object")
 
-    engine = model_settings.get("external_engine")
+    splash_route = uses_splash_route(metadata.format, model_settings)
     explicit_expert = "expert_memory" in override_values and override_values["expert_memory"] is not None
     explicit_ple = "ple" in override_values and override_values["ple"] is not None
-    if engine != "splash" and (explicit_expert or explicit_ple):
+    if not splash_route and (explicit_expert or explicit_ple):
         raise ResolutionError("engine_not_splash", "the selected model is not configured for Splash")
 
     expert_selected, expert_source = _selected_policy(
@@ -550,7 +551,7 @@ def resolve_policy(
     expert_upstream = _find_upstream_value(upstream_argv, "--expert-memory", "expert")
     ple_upstream = _find_upstream_value(upstream_argv, "--ple-memory", "ple")
 
-    if engine != "splash":
+    if not splash_route:
         not_splash_expert = FeatureResolution(
             capability=metadata.moe.state,
             requested=None,
@@ -574,6 +575,14 @@ def resolve_policy(
             (),
             ("The model is not configured for the Splash external engine.",),
             ("engine_not_splash",),
+        )
+
+    if set(model_entry) == {"checkpoint_fingerprint"} and not (explicit_expert or explicit_ple):
+        return PolicyResolution(
+            model_id, metadata.fingerprint, metadata.format,
+            FeatureResolution(metadata.moe.state, None, "inherit", "upstream"),
+            FeatureResolution(metadata.ple.state, None, "inherit", "upstream"),
+            (), (), (),
         )
 
     expert = _resolve_expert_feature(

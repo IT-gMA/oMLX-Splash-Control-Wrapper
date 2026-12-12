@@ -24,7 +24,7 @@ struct CoreCommand: Equatable, Sendable {
         return CoreCommand(arguments: arguments)
     }
 
-    static func load(model: String, reload: Bool = false) -> CoreCommand {
+    static func load(model: String, reload: Bool = false, assignSplash: Bool = false) -> CoreCommand {
         var arguments = [
             "serve",
             "--model",
@@ -32,6 +32,7 @@ struct CoreCommand: Equatable, Sendable {
             "--auto-activate",
             "--json",
         ]
+        if assignSplash { arguments.append("--assign-splash") }
         if reload { arguments.append("--reload") }
         return CoreCommand(arguments: arguments)
     }

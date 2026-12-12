@@ -202,6 +202,13 @@ see [installation and rollback](docs/rollback.md).
 Open **Splash Control.app** and select an exact oMLX model from the searchable
 library.
 
+- **Model library:** discovers Splash-compatible checkpoints and separate draft
+  helpers from the running oMLX server. It shows when a target still needs a
+  matching DFlash2 draft. Load requires live Splash eligibility. oMLX routes
+  eligible GGUF models with no saved assignment automatically; when an explicit
+  assignment is needed, Load asks before saving it through oMLX. The app does
+  not download drafts.
+  After oMLX discovers a newly added checkpoint, refresh the model library.
 - **Overview:** exact ID, engine, format, architecture, checkpoint path, and
   capability evidence.
 - **Memory:** save checkpoint-bound MoE and PLE policies.
@@ -211,12 +218,13 @@ library.
 
 The toolbar exposes the lifecycle action for the selected model:
 
-- idle Splash model: **Load**;
+- idle model confirmed eligible by oMLX: **Load**;
 - loaded model: **Unload**;
 - another model loaded or loading: a blocker panel with **Stop & Unload**.
 
 The selected action morphs into a compact progress indicator while oMLX is
-processing the load or unload. Context and sampling are intentionally absent
+processing the load or unload. First load without a saved memory policy binds
+the exact checkpoint and preserves the upstream memory arguments. Context and sampling are intentionally absent
 from this UI; configure them in oMLX.
 
 ## CLI quick start

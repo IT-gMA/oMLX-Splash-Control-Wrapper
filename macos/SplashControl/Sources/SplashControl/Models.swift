@@ -1,18 +1,72 @@
 import Foundation
 
+struct SplashEligibility: Hashable, Sendable {
+    enum State: String, Hashable, Sendable {
+        case eligible
+        case draftRequired = "draft_required"
+        case ineligible
+        case unknown
+        case helper
+
+        var label: String {
+            switch self {
+            case .eligible: return "Eligible"
+            case .draftRequired: return "Needs DFlash2 draft"
+            case .ineligible: return "Not eligible"
+            case .unknown: return "Not verified"
+            case .helper: return "Draft helper"
+            }
+        }
+    }
+
+    let state: State
+    let reason: String
+    let draftRepo: String?
+
+    init?(_ value: Any?) {
+        guard let object = value as? [String: Any],
+              let state = object["state"] as? String,
+              let reason = object["reason"] as? String else { return nil }
+        self.state = State(rawValue: state) ?? .unknown
+        self.reason = reason
+        self.draftRepo = object["draft_repo"] as? String
+    }
+}
+
 struct ModelSummary: Identifiable, Hashable, Sendable {
+    enum CatalogGroup: String, CaseIterable {
+        case splashAssigned = "Splash assigned"
+        case splashEligible = "Splash eligible"
+        case needsDraft = "Needs DFlash2 draft"
+        case other = "Other models"
+        case helpers = "Draft helpers"
+    }
+
     let id: String
     let displayName: String
     let path: String
     let format: String
     let architecture: String
-    let engine: String
+    let engine: String?
     let loaded: Bool
     let loadKnown: Bool
     let loading: Bool
     let isVirtual: Bool
+    let splashEligibility: SplashEligibility?
 
     var isSplash: Bool { engine == "splash" }
+    var isSplashEligible: Bool { !isVirtual && splashEligibility?.state == .eligible }
+    var canInspectSplashPolicy: Bool { isSplash || isSplashEligible }
+    var needsSavedSplashAssignment: Bool { !isSplash && (engine != nil || format != "gguf") }
+
+    var catalogGroup: CatalogGroup {
+        switch splashEligibility?.state {
+        case .helper: return .helpers
+        case .draftRequired: return .needsDraft
+        case .eligible where !isSplash: return .splashEligible
+        default: return isSplash ? .splashAssigned : .other
+        }
+    }
 
     static func parse(_ value: Any) -> ModelSummary? {
         guard let object = value as? [String: Any],
@@ -27,11 +81,12 @@ struct ModelSummary: Identifiable, Hashable, Sendable {
             path: (object["model_path"] as? String) ?? "",
             format: (object["model_format"] as? String) ?? "unknown",
             architecture: (object["config_model_type"] as? String) ?? "unknown",
-            engine: (settings["external_engine"] as? String) ?? "native",
+            engine: settings["external_engine"] as? String,
             loaded: (object["loaded"] as? Bool) ?? false,
             loadKnown: object["loaded"] is Bool,
             loading: (object["is_loading"] as? Bool) ?? false,
-            isVirtual: (object["virtual"] as? Bool) == true
+            isVirtual: (object["virtual"] as? Bool) == true,
+            splashEligibility: SplashEligibility(object["splash_eligibility"])
         )
     }
 }

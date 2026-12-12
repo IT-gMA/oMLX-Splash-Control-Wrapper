@@ -29,6 +29,7 @@ class ModelCatalogEntry:
     settings: dict[str, Any]
     settings_source: str
     active_profile_name: str | None
+    splash_eligibility: dict[str, str]
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -42,7 +43,59 @@ class ModelCatalogEntry:
             "settings": {key: self.settings[key] for key in PUBLIC_SETTINGS if key in self.settings},
             "settings_source": self.settings_source,
             "active_profile_name": self.active_profile_name,
+            "splash_eligibility": self.splash_eligibility,
         }
+
+
+def is_virtual_model(row: Mapping[str, Any]) -> bool:
+    return (row.get("virtual") is True or row.get("source_type") == "builtin"
+            or str(row.get("model_path", "")).startswith("builtin://"))
+
+
+def uses_splash_route(model_format: str | None, settings: Mapping[str, Any]) -> bool:
+    engine = settings.get("external_engine")
+    # oMLX routes GGUF to its default external engine (Splash) when unset.
+    return engine == "splash" or (model_format == "gguf" and engine in (None, ""))
+
+
+def splash_eligibility(row: Mapping[str, Any]) -> dict[str, str]:
+    """Project oMLX's compatibility verdict separately from engine assignment."""
+    if is_virtual_model(row):
+        return {"state": "ineligible", "reason": "Built-in utilities are not Splash targets."}
+
+    engines = row.get("external_engines")
+    options = [
+        engine for engine in engines
+        if isinstance(engine, dict) and engine.get("id") == "splash"
+    ] if isinstance(engines, list) else []
+    verdict = {"state": "unknown", "reason": "oMLX did not report Splash compatibility."}
+    if len(options) == 1:
+        splash = options[0]
+        if splash.get("compatible") is True:
+            return {"state": "eligible", "reason": "oMLX reports this checkpoint can use Splash."}
+        if splash.get("compatible") is False:
+            reason = splash.get("reason")
+            reason = reason.strip() if isinstance(reason, str) else ""
+            draft_repo = splash.get("draft_repo")
+            if isinstance(draft_repo, str) and draft_repo.strip():
+                return {
+                    "state": "draft_required",
+                    "reason": reason or "oMLX could not find the required DFlash2 draft.",
+                    "draft_repo": draft_repo.strip(),
+                }
+            verdict = {
+                "state": "ineligible",
+                "reason": reason or "oMLX reports this model is not compatible with Splash.",
+            }
+    elif not options and isinstance(engines, list) and all(
+        isinstance(engine, dict) and isinstance(engine.get("id"), str) for engine in engines
+    ):
+        verdict = {"state": "ineligible", "reason": "oMLX does not offer Splash for this model."}
+
+    # oMLX can also badge a normal target referenced by another model as a helper.
+    if row.get("is_helper") is True:
+        return {"state": "helper", "reason": "oMLX identifies this checkpoint as a draft helper."}
+    return verdict
 
 
 def _read_json_object(path: Path) -> dict[str, Any]:
@@ -178,6 +231,7 @@ def _catalog_entry(
         settings=settings,
         settings_source=source,
         active_profile_name=active_name,
+        splash_eligibility=splash_eligibility(row),
     )
 
 

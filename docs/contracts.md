@@ -29,6 +29,26 @@ Splash Control never starts Splash as a competing server. Live `splash-serve` re
 - Admin unload: `POST /admin/api/models/{model_id}/unload`, the installed admin dependency accepts a session cookie or the main bearer key
 - Profiles: `GET/POST /admin/api/models/{id}/profiles`, apply via `POST /admin/api/models/{id}/profiles/{name}/apply`
 
+Splash eligibility in the CLI catalog and native library comes from each
+discovered model's `external_engines` entry with ID `splash`. A negative verdict
+with a `draft_repo` identifies the missing DFlash2 draft. oMLX's `is_helper`
+flag identifies draft helpers when there is no Splash target or missing-draft
+verdict. Missing or unusable compatibility
+data, including offline settings, yields `unknown`. The companion does not infer
+eligibility from checkpoint names, the separate native `dflash_compatible`
+flag, saved engine assignment, or an upstream release announcement. New
+families are picked up when the installed oMLX and Splash pair reports them.
+This discovery result is not a guarantee that the checkpoint will load or that
+companion memory-policy controls are supported.
+
+Load and Reload require that live positive verdict. With no saved assignment,
+the verified oMLX baseline automatically routes GGUF to Splash. Other routes
+that need a saved selection require explicit consent (`serve --assign-splash`);
+the companion sends only `external_engine: splash` through oMLX's
+`PUT /admin/api/models/{id}/settings`. The selection persists in oMLX, which
+also owns any active-profile reconciliation. The first load without a custom
+memory policy binds the exact checkpoint fingerprint and adds no flags.
+
 The companion checks for other loaded or loading inference models before each load. Native utilities marked virtual are excluded. Load returns only when oMLX's `get_engine` completes. If the model is already loaded and not pending unload, oMLX returns a matching no-op response. Unload may return HTTP 202 while active requests for that exact model are aborted and oMLX finishes teardown asynchronously. The CLI requires `--stop-active` to request cancellation intentionally.
 
 ## Splash Launch Contract

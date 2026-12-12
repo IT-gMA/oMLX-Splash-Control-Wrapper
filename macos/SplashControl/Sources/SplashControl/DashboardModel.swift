@@ -71,7 +71,7 @@ final class DashboardModel: ObservableObject {
     }
 
     var dryRunCommand: CoreCommand? {
-        guard let model = selectedModel else { return nil }
+        guard let model = selectedModel, model.canInspectSplashPolicy else { return nil }
         return CoreCommand.dryRun(
             model: model.id,
             expert: expertArgument,
@@ -129,7 +129,7 @@ final class DashboardModel: ObservableObject {
         pleMode = "Inherit"
         inheritanceApproved = false
         feedback = nil
-        guard let model = selectedModel, model.isSplash else { return }
+        guard let model = selectedModel, model.canInspectSplashPolicy else { return }
         await perform { bridge in
             let object = try await bridge.run(.inspect(model: model.id))
             let policy = try await bridge.run(CoreCommand(arguments: ["policy", "--model", model.id, "--json"]))
@@ -152,11 +152,9 @@ final class DashboardModel: ObservableObject {
     }
 
     func dryRun() async {
-        guard let model = selectedModel else { return }
+        guard let model = selectedModel, let command = dryRunCommand else { return }
         await perform { bridge in
-            let object = try await bridge.run(
-                .dryRun(model: model.id, expert: self.expertArgument, ple: self.pleArgument)
-            )
+            let object = try await bridge.run(command)
             guard self.selectedID == model.id, !Task.isCancelled else { return }
             self.inspection = InspectionSummary.parse(object)
             self.statusObject["last_dry_run"] = object
@@ -169,13 +167,21 @@ final class DashboardModel: ObservableObject {
         return !blockingModels.isEmpty
     }
 
+    func canLoad(_ modelID: String?) -> Bool {
+        guard let modelID, !offline, !busy, !pendingUnloads.contains(modelID),
+              let target = models.first(where: { $0.id == modelID }) else { return false }
+        return target.isSplashEligible && !target.loading
+    }
+
     func load(_ target: ModelSummary) async {
-        guard target.isSplash, !offline, !busy else { return }
+        guard canLoad(target.id) else { return }
         lifecycleOperation = .loading(target.id)
         defer { lifecycleOperation = nil }
         blockingModels = []
         await perform { bridge in
-            let reply = try await bridge.run(.load(model: target.id))
+            let reply = try await bridge.run(
+                .load(model: target.id, assignSplash: target.needsSavedSplashAssignment)
+            )
             self.statusObject["last_load"] = reply
             self.feedback = reply["state"] as? String == "already_loaded"
                 ? "\(target.displayName) is already loaded."
@@ -204,9 +210,10 @@ final class DashboardModel: ObservableObject {
         lifecycleOperation?.isActive(for: modelID) == true
     }
 
-    func save(reset: Bool = false, reload: Bool = false) async {
-        guard let model = selectedModel, model.isSplash, let stamp = settingsFingerprint, !busy else { return }
-        if reload, presentKnownBlockers(for: model) { return }
+    func save(reset: Bool = false, reload: Bool = false, assignSplash: Bool = false) async {
+        guard let model = selectedModel, model.canInspectSplashPolicy,
+              let stamp = settingsFingerprint, !busy else { return }
+        if reload, !canLoad(model.id) || presentKnownBlockers(for: model) { return }
         var args = [
             "policy",
             "--model",
@@ -225,7 +232,7 @@ final class DashboardModel: ObservableObject {
             self.settingsFingerprint = result["fingerprint"] as? String
             self.feedback = reset ? "Companion override removed." : "Saved for the next load."
             if reload {
-                let reply = try await bridge.run(.load(model: model.id, reload: true))
+                let reply = try await bridge.run(.load(model: model.id, reload: true, assignSplash: assignSplash))
                 self.statusObject["last_load"] = reply
                 self.feedback = "Reload requested through oMLX."
             }
