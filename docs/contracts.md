@@ -4,8 +4,8 @@
 
 | Component | Installed | Verified commit/tag | Status |
 | --- | --- | --- | --- |
-| oMLX app | `0.8.6rc1` | `v0.8.6rc1`, `9f86abb63f5c23066933cc9a96e0f35e4b3c40c7` | Discovered; live companion not activated |
-| Splash | `1.8.0` | `1.8.0`, `9075511356aaa9e16cd5efcc52b75aff50b16e06` | Discovered; child integration not yet modified |
+| oMLX app | `0.8.6rc1` | `v0.8.6rc1`, `9f86abb63f5c23066933cc9a96e0f35e4b3c40c7` | Live companion activation and lifecycle verified locally |
+| Splash | `1.8.0` | `1.8.0`, `9075511356aaa9e16cd5efcc52b75aff50b16e06` | Live wrapped child integration verified locally |
 | macOS | `27.2.1` | Apple arm64 | Discovered |
 
 ## Ownership
@@ -119,6 +119,7 @@ The companion must surface stale or unavailable metrics as unknown, not zero.
 ## Current Unsupported/Blocked Contracts
 
 - Native GUI builds as a local arm64 app with an ad hoc signature.
-- Live wrapper activation has not been approved.
+- Live wrapper activation is verified for the pinned local pairing; its
+  optional registration workflow remains an explicit, reversible action.
 - Transient per-load correlation is unavailable. Saved policies bind the exact checkpoint across restarts.
 - oMLX's context planner limitation from issue #6308 remains unresolved upstream; Splash Control must not promise recovery of a cap oMLX removed.

@@ -52,7 +52,9 @@ caller's temporary settings.
 - Companion-owned: `~/.omlx/splash-control/` (config, launcher, bin, runtime
   state, upstream cache, backups), `~/Applications/Splash Control.app`.
 - Read-only upstream: `/Applications/oMLX.app`, `/opt/homebrew/bin/splash`,
-  checkpoint files, oMLX settings JSON (read allowlisted fields only).
+  checkpoint files, and oMLX model settings. The global oMLX settings file is
+  read broadly enough for allowlisted lifecycle data; explicit activation
+  writes only `integrations.splash_path` and preserves a verified backup.
 - The installer never edits `~/.omlx/settings.json` or shell startup files.
   Registering the wrapper (`integrations.splash_path`) and any PATH change
   are separate, explicit, reversible user actions — see `docs/rollback.md`.

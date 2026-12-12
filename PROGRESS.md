@@ -74,3 +74,8 @@ validation remain pending.
   active or waiting requests, and virtual MarkItDown available.
 - [Lifecycle and context verification](reports/verification/2026-12-12-lifecycle-tweaks.md)
   records the fixture and package results.
+- The public [README](README.md) now documents project scope, requirements,
+  installation, safety boundaries, commands, and limitations. The
+  [session implementation report](docs/session-implementation-2026-12-12.md)
+  records the complete lifecycle, context-ownership, UI, icon, verification,
+  and rollback work from this session.
