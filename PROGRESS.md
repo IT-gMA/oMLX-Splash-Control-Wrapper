@@ -18,6 +18,10 @@ are integrated into the canonical repository under
 - Approved Splash Control artwork is retained under
   `macos/SplashControl/Resources/AppIcon/`; packaging verifies its checksums and
   registers the ICNS before signing.
+- The approved white Liquid Glass icon replacement v2 is now the source icon
+  and is installed at `/Applications/Splash Control.app`; the previous bundle
+  is retained at
+  `~/.omlx/splash-control/backups/white-icon-upgrade-20261212-185510`.
 - A fresh staged bundle passed plist, ICNS, strict-signature, and temporary-home
   install checks. Native app launch/AX inspection passed; Finder/Dock/Cmd-Tab
   appearance remains unrun; see the

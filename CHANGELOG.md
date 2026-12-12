@@ -9,7 +9,7 @@
 - Added atomic owner-only companion settings and managed launch validation against exact staged checkpoint links. Saved policies persist across supervised starts.
 - Added canonical `omlx-splash` CLI (`serve`/`inspect`/`status`/`unload`/`doctor`/`update`/`help`), optional `omlx splash-*` dispatcher with root-help augmentation, and read-only upstream release checker.
 - Added native SwiftUI companion (`macos/SplashControl`) consuming CLI JSON via argv arrays; builds as a local signed arm64 app and passes four Swift tests.
-- Added the approved Splash Control macOS application icon, registered through the custom SwiftPM bundle before signing and preserved by installation rehearsal.
+- Added the approved white Liquid Glass Splash Control macOS application icon, registered through the custom SwiftPM bundle before signing and preserved by installation rehearsal.
 - Added explicit `--system-app` installation support for `/Applications/Splash Control.app`, with manifest-bound uninstall scope.
 - Confirmed unsupported expert/PLE capabilities now keep shared explicit policies as inert, fingerprint-bound preferences instead of rejecting save or load.
 - Rehearsed installation and rollback of the copied Python payload, app bundle and dispatcher under a temporary home with spaces in its path.
