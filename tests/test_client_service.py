@@ -135,6 +135,18 @@ class ClientTests(unittest.TestCase):
 
 
 class TransportTests(unittest.TestCase):
+    def test_configured_local_http_port_is_used_even_with_public_tls(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "settings.json"
+            for host, tls, expected in (
+                ("::1", {"enabled": False}, "http://[::1]:8172"),
+                ("0.0.0.0", {"enabled": True, "port": 8443}, "http://127.0.0.1:8172"),
+                ("192.0.2.10, localhost", {"enabled": False}, "http://localhost:8172"),
+            ):
+                with self.subTest(host=host, tls=tls):
+                    path.write_text(json.dumps({"server": {"host": host, "port": 8172}, "tls": tls}))
+                    self.assertEqual(OMLXClient.from_settings(path).endpoint.base_url, expected)
+
     def test_request_encodes_exact_id_and_keeps_bearer_out_of_projection(self):
         from urllib.request import ProxyHandler
         client = OMLXClient(OMLXEndpoint("http://[::1]:8000", "fixture-token"))

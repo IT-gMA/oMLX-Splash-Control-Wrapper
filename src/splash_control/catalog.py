@@ -58,6 +58,34 @@ def uses_splash_route(model_format: str | None, settings: Mapping[str, Any]) -> 
     return engine == "splash" or (model_format == "gguf" and engine in (None, ""))
 
 
+def library_metadata(row: Mapping[str, Any], eligibility: str) -> dict[str, str | None]:
+    """Project the library format and architecture that oMLX discovered."""
+    raw_format = row.get("model_format")
+    format_name = raw_format.lower() if isinstance(raw_format, str) else None
+    if format_name in {"mlx", "gguf"}:
+        library_format = format_name.upper()
+    elif eligibility == "eligible" and (
+        format_name == "safetensors" or ("model_format" in row and raw_format is None)
+    ):
+        # oMLX uses an explicit null for its native checkpoint lane.
+        library_format = "MLX"
+    else:
+        library_format = None
+
+    raw_architecture = row.get("config_model_type")
+    architecture = raw_architecture.replace("-", "_").lower() if isinstance(raw_architecture, str) else ""
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", architecture):
+        architecture_name = None
+    elif match := re.fullmatch(r"qwen(\d+)(?:_(\d+))?(?:_.*)?", architecture):
+        major, minor = match.groups()
+        architecture_name = f"Qwen{major}.{minor}" if minor else f"Qwen{major}"
+    elif match := re.fullmatch(r"inkling(\d+)(?:_.*)?", architecture):
+        architecture_name = f"Inkling {match[1]}"
+    else:
+        architecture_name = architecture.replace("_", " ").title()
+    return {"library_format": library_format, "architecture": architecture_name}
+
+
 def splash_eligibility(row: Mapping[str, Any]) -> dict[str, str]:
     """Project oMLX's compatibility verdict separately from engine assignment."""
     if is_virtual_model(row):

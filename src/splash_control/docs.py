@@ -49,7 +49,7 @@ def render_cli_reference() -> str:
                 "",
             ]
         )
-    for name in ("catalog", "policy"):
+    for name in ("catalog", "connection", "policy", "sampling"):
         with contextlib.redirect_stdout(io.StringIO()) as output:
             try:
                 build_parser().parse_args([name, "--help"])

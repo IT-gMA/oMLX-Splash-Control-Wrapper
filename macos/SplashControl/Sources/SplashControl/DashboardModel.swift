@@ -23,11 +23,17 @@ final class DashboardModel: ObservableObject {
     @Published var selectedID: String?
     @Published var inspection: InspectionSummary?
     @Published var statusObject: [String: Any] = [:]
-    @Published var doctorObject: [String: Any] = [:]
+    @Published var showingDoctor = false
+    @Published private(set) var doctorRunning = false
+    @Published private(set) var doctorError: String?
+    @Published private(set) var doctorObject: [String: Any] = [:]
     @Published var errorMessage: String?
     @Published private var operationsInProgress = 0
     var busy: Bool { operationsInProgress > 0 }
     @Published var searchText = ""
+    @Published var modelNameAscending = true
+    @Published var modelFormatFilter: String?
+    @Published var modelArchitectureFilter: String?
     @Published var expertMode = "Inherit"
     @Published var expertPercent = 70.0
     @Published var fixedMemory = "12G"
@@ -67,31 +73,39 @@ final class DashboardModel: ObservableObject {
 
     var eligibleModels: [ModelSummary] {
         guard catalogAvailable else { return [] }
-        return Self.displayOrder(models.filter(\.isSplashEligible))
+        return Self.displayOrder(models.filter(\.isSplashEligible), ascending: modelNameAscending)
     }
 
     var visibleModels: [ModelSummary] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return eligibleModels }
         return eligibleModels.filter {
-            $0.id.localizedCaseInsensitiveContains(query)
-                || $0.displayName.localizedCaseInsensitiveContains(query)
+            (modelFormatFilter == nil || modelFormatFilter == $0.libraryFormat)
+                && (modelArchitectureFilter == nil || modelArchitectureFilter == $0.libraryArchitecture)
+                && (query.isEmpty || $0.id.localizedCaseInsensitiveContains(query)
+                    || $0.displayName.localizedCaseInsensitiveContains(query))
         }
+    }
+
+    var modelArchitectures: [String] {
+        var options = Set(eligibleModels.compactMap(\.libraryArchitecture))
+        if let modelArchitectureFilter { options.insert(modelArchitectureFilter) }
+        return options.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     var hiddenLoadedModel: ModelSummary? {
         guard catalogAvailable else { return nil }
         let eligibleIDs = Set(eligibleModels.map(\.id))
-        return Self.displayOrder(models.filter {
+        let hidden = Self.displayOrder(models.filter {
             !eligibleIDs.contains($0.id) && !$0.isVirtual && ($0.loaded || $0.loading)
-        }).first
+        })
+        return hidden.first(where: \.loaded) ?? hidden.first
     }
 
-    static func displayOrder(_ values: [ModelSummary]) -> [ModelSummary] {
+    static func displayOrder(_ values: [ModelSummary], ascending: Bool = true) -> [ModelSummary] {
         values.sorted { lhs, rhs in
-            if lhs.loaded != rhs.loaded { return lhs.loaded }
-            if lhs.isSplash != rhs.isSplash { return lhs.isSplash }
-            return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
+            let order = lhs.displayName.localizedStandardCompare(rhs.displayName)
+            if order == .orderedSame { return lhs.id < rhs.id }
+            return order == (ascending ? .orderedAscending : .orderedDescending)
         }
     }
 
@@ -343,8 +357,23 @@ final class DashboardModel: ObservableObject {
     }
 
     func runDoctor() async {
-        await perform { bridge in
-            self.doctorObject = try await bridge.run(.doctor())
+        showingDoctor = true
+        guard !doctorRunning else { return }
+        doctorRunning = true
+        doctorError = nil
+        doctorObject = [:]
+        defer { doctorRunning = false }
+        do {
+            let diagnosticBridge = try bridge ?? CoreBridge.locate()
+            let report = try await diagnosticBridge.run(.doctor())
+            guard let checks = report["checks"] as? [String: Any], !checks.isEmpty else {
+                throw BridgeError.invalidJSON
+            }
+            doctorObject = report
+        } catch {
+            if !Task.isCancelled {
+                doctorError = error.localizedDescription
+            }
         }
     }
 

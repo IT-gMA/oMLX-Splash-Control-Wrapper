@@ -69,6 +69,41 @@ struct CoreBridgeTests {
         #expect(HelpGuide.versionLine(omlx: "0.9.1rc2", splash: " \n ") == nil)
     }
 
+    @MainActor
+    @Test
+    func doctorShowsLocalChecksOfflineAndReplacesStaleResultsOnFailure() async throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("doctor-fixture")
+        let dashboard = DashboardModel(bridge: CoreBridge(executableURL: executable))
+
+        try """
+        #!/bin/sh
+        [ "$#" -eq 2 ] && [ "$1" = doctor ] && [ "$2" = --json ] || exit 64
+        printf '%s\n' '{"schema_version":1,"checks":{"omlx":{"state":"offline"}}}'
+        """.write(to: executable, atomically: false, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        await dashboard.runDoctor()
+        #expect(dashboard.showingDoctor)
+        #expect(!dashboard.doctorRunning)
+        #expect(dashboard.offline)
+        #expect(dashboard.doctorError == nil)
+        let checks = dashboard.doctorObject["checks"] as? [String: [String: String]]
+        #expect(checks?["omlx"]?["state"] == "offline")
+
+        try """
+        #!/bin/sh
+        printf '%s\n' '{"schema_version":1,"checks":[]}'
+        """.write(to: executable, atomically: false, encoding: .utf8)
+        await dashboard.runDoctor()
+        #expect(!dashboard.doctorRunning)
+        #expect(dashboard.doctorObject.isEmpty)
+        #expect(dashboard.doctorError == BridgeError.invalidJSON.localizedDescription)
+        #expect(dashboard.errorMessage == nil)
+    }
+
     @Test
     func unloadPreservesExactModelIDAndUsesOfficialLifecycleCommand() {
         #expect(CoreCommand.unload(model: "Native / Model").arguments

@@ -104,6 +104,60 @@ class CLITests(unittest.TestCase):
         self.assertEqual(result["models"][0]["settings"], {"external_engine": "splash"})
         self.assertEqual(result["models"][0]["splash_eligibility"]["state"], "unknown")
 
+    def test_catalog_projects_discovered_format_and_family_without_using_names(self):
+        splash = {"id": "splash", "compatible": True}
+        rows = [
+            {"id": "arbitrary-a", "model_format": None, "config_model_type": "qwen4_moe",
+             "external_engines": [splash]},
+            {"id": "arbitrary-b", "model_format": "gguf", "config_model_type": "qwen3_5",
+             "external_engines": [splash]},
+            {"id": "arbitrary-c", "model_format": None, "config_model_type": "inkling2_loop",
+             "external_engines": [splash]},
+            {"id": "bogus-Qwen4-MLX", "external_engines": [splash]},
+        ]
+        client = SimpleNamespace(models=lambda: {"models": rows})
+        result = operations.catalog(SimpleNamespace(client=lambda: client))
+        self.assertEqual(
+            [(row["library_format"], row["architecture"]) for row in result["models"]],
+            [("MLX", "Qwen4"), ("GGUF", "Qwen3.5"), ("MLX", "Inkling 2"), (None, None)],
+        )
+
+    def test_sampling_preview_exposes_only_explicit_allowlisted_exact_model_values(self):
+        model = "Exact Model"
+        client = SimpleNamespace(models=lambda: {"models": [
+            {"id": "eXaCt MoDeL", "settings": {"temperature": 0.9}},
+            {"id": model, "settings": {
+                "temperature": 0, "top_k": 20, "force_sampling": False,
+                "min_p": float("nan"), "api_key": "secret", "max_context_window": 449_536,
+            }},
+            {"id": "Empty Model"},
+        ]})
+        context = SimpleNamespace(client=lambda: client)
+        namespace = cli.build_parser().parse_args(["sampling", "--model", model, "--json"])
+        document, state = cli._dispatch(namespace, context)
+        self.assertEqual(state, "ok")
+        self.assertEqual(document, {"schema_version": 1, "model_id": model,
+                                    "sampling": {"temperature": 0, "top_k": 20, "force_sampling": False}})
+        self.assertEqual(operations.sampling_preview(context, "Empty Model")["sampling"], {})
+        with self.assertRaises(ValueError):
+            operations.sampling_preview(context, "EXACT MODEL")
+
+    def test_connection_uses_configured_endpoint_and_verifies_health(self):
+        endpoint = {"host": "127.0.0.1", "port": 8420, "scheme": "http", "authentication": "bearer"}
+        for response, state in [({"status": "healthy"}, "reachable"), (None, "unreachable")]:
+            with self.subTest(state=state):
+                client = SimpleNamespace(endpoint=SimpleNamespace(to_dict=lambda: endpoint),
+                                         health=lambda: response)
+                context = SimpleNamespace(client=lambda *, timeout: client)
+                self.assertEqual(cli._connection_command(context),
+                                 {"schema_version": 1, "state": state, "endpoint": endpoint})
+
+        def unavailable(**_kwargs):
+            raise ClientError("settings unavailable")
+
+        self.assertEqual(cli._connection_command(SimpleNamespace(client=unavailable)),
+                         {"schema_version": 1, "state": "unavailable"})
+
     def test_status_supplies_models_without_context_settings_or_legacy_receipt_values(self):
         model = "Exact Model"
         client = SimpleNamespace(

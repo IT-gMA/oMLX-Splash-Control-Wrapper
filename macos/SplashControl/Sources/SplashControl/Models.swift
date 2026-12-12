@@ -39,6 +39,8 @@ struct ModelSummary: Identifiable, Hashable, Sendable {
     let path: String
     let format: String
     let architecture: String
+    let libraryFormat: String?
+    let libraryArchitecture: String?
     let engine: String?
     let loaded: Bool
     let loadKnown: Bool
@@ -58,12 +60,25 @@ struct ModelSummary: Identifiable, Hashable, Sendable {
             return nil
         }
         let settings = object["settings"] as? [String: Any] ?? [:]
+        let format = (object["model_format"] as? String) ?? "unknown"
+        let architecture = (object["config_model_type"] as? String) ?? "unknown"
+        // Older CLI payloads may emit the checkpoint format without a library label.
+        let libraryFormat: String?
+        switch ((object["library_format"] as? String) ?? format).lowercased() {
+        case "mlx", "safetensors": libraryFormat = "MLX"
+        case "gguf": libraryFormat = "GGUF"
+        default: libraryFormat = nil
+        }
+        let architectureLabel = (object["architecture"] as? String ?? architecture)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         return ModelSummary(
             id: id,
             displayName: (object["display_name"] as? String) ?? id,
             path: (object["model_path"] as? String) ?? "",
-            format: (object["model_format"] as? String) ?? "unknown",
-            architecture: (object["config_model_type"] as? String) ?? "unknown",
+            format: format,
+            architecture: architecture,
+            libraryFormat: libraryFormat,
+            libraryArchitecture: architectureLabel.isEmpty || architectureLabel.lowercased() == "unknown" ? nil : architectureLabel,
             engine: settings["external_engine"] as? String,
             loaded: (object["loaded"] as? Bool) ?? false,
             loadKnown: object["loaded"] is Bool,

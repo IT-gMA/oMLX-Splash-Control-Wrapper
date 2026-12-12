@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from fcntl import flock, LOCK_EX, LOCK_NB
 from pathlib import Path
 
-from .catalog import is_virtual_model, load_model_settings, splash_eligibility, uses_splash_route
+from .catalog import is_virtual_model, library_metadata, load_model_settings, splash_eligibility, uses_splash_route
 from .client import ClientError
 from .activation import activate_for_load as activate_runtime, rollback_activation
 from .config import save_config
@@ -24,10 +24,31 @@ def public_row(row: dict) -> dict:
     settings = row.get("settings")
     if not isinstance(settings, dict):
         settings = {}
+    eligibility = splash_eligibility(row)
     return {**{key: row[key] for key in allowed if key in row},
+            **library_metadata(row, eligibility["state"]),
             "virtual": is_virtual_model(row),
-            "splash_eligibility": splash_eligibility(row),
+            "splash_eligibility": eligibility,
             "settings": {"external_engine": settings.get("external_engine")}}
+
+
+def sampling_preview(context, model_id: str) -> dict:
+    """Show only explicit oMLX per-model sampling settings, never mutate them."""
+    rows = context.client().models()["models"]
+    matches = [row for row in rows if isinstance(row, dict) and row.get("id") == model_id]
+    if len(matches) != 1 or is_virtual_model(matches[0]):
+        raise ValueError(f"exact model ID is not uniquely available for sampling preview: {model_id}")
+    settings = matches[0].get("settings")
+    sampling = {}
+    if isinstance(settings, dict):
+        for key in ("temperature", "top_p", "top_k", "min_p", "repetition_penalty",
+                    "presence_penalty", "max_tokens"):
+            value = settings.get(key)
+            if type(value) is int or (type(value) is float and math.isfinite(value)):
+                sampling[key] = value
+        if type(settings.get("force_sampling")) is bool:
+            sampling["force_sampling"] = settings["force_sampling"]
+    return {"schema_version": 1, "model_id": model_id, "sampling": sampling}
 
 
 def public_server_status(status) -> dict:

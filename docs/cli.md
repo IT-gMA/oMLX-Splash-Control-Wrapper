@@ -10,12 +10,12 @@ Check for drift with `PYTHONPATH=src python3 -m splash_control.docs --check`.
 
 ```text
 usage: omlx-splash [-h] [--version]
-                   {serve,inspect,status,unload,doctor,update,catalog,policy,help} ...
+                   {serve,inspect,status,unload,doctor,update,catalog,connection,sampling,policy,help} ...
 
 Splash Control: exact policy control and diagnostics for official oMLX Splash.
 
 positional arguments:
-  {serve,inspect,status,unload,doctor,update,catalog,policy,help}
+  {serve,inspect,status,unload,doctor,update,catalog,connection,sampling,policy,help}
     serve               Load one exact model through the existing oMLX Splash
                         lifecycle.
     inspect             Inspect exact checkpoint capabilities and resolved
@@ -27,6 +27,9 @@ positional arguments:
     update              Check public upstream release metadata without
                         installing software.
     catalog             List models from oMLX or offline settings.
+    connection          Probe the configured local oMLX gateway.
+    sampling            Preview explicit sampling overrides for one exact
+                        model in live oMLX.
     policy              Read or save a checkpoint-bound next-load policy.
     help                Show an offline documentation topic.
 
@@ -183,6 +186,16 @@ options:
   --json      Emit the stable JSON envelope.
 ```
 
+## `connection`
+
+```text
+usage: omlx-splash connection [-h] [--json]
+
+options:
+  -h, --help  show this help message and exit
+  --json      Emit the stable JSON envelope.
+```
+
 ## `policy`
 
 ```text
@@ -212,6 +225,17 @@ options:
   --expected-fingerprint EXPECTED_FINGERPRINT
                         Companion configuration fingerprint from a policy
                         read.
+```
+
+## `sampling`
+
+```text
+usage: omlx-splash sampling [-h] --model MODEL [--json]
+
+options:
+  -h, --help     show this help message and exit
+  --model MODEL  Exact installed oMLX model ID.
+  --json         Emit the stable JSON envelope.
 ```
 
 ## Live policy

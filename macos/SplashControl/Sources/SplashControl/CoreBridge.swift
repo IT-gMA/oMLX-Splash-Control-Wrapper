@@ -75,6 +75,10 @@ struct CoreBridge: Sendable {
         return object
     }
 
+    func runWithoutJSON(_ arguments: [String]) async throws {
+        _ = try await execute(arguments)
+    }
+
     static func shellWord(_ word: String) -> String {
         "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }

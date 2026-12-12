@@ -10,6 +10,23 @@ Companion version: `0.1.0`.
 
 ## Main window
 
+Click the **Doctor** stethoscope to open a read-only report on the companion
+configuration, local oMLX connection, wrapper registration, installed versions,
+and official CLI. Registration on disk does not prove the running oMLX server
+uses the wrapper. Use **Run Again** to refresh the report.
+
+The sidebar sorts by model name (A–Z or Z–A) and can filter by checkpoint
+format and model architecture. Loading a model does not move it. Right-click
+a row to request Load or Unload, inspect saved oMLX sampling overrides,
+refresh that model’s information, or copy its run command.
+
+Splash Control reads the local gateway port from oMLX’s settings rather than
+assuming port 8000, and uses oMLX’s loopback HTTP listener when public TLS is
+enabled. It follows oMLX’s discovered model paths; changing the model directory
+in oMLX does not require configuring a second directory in Splash Control.
+When the gateway is down, use the connection controls to open oMLX or start
+its gateway. The library refreshes once it reconnects.
+
 - **Sidebar** — one searchable list of the models the running oMLX server
   positively confirms can use Splash, including eligible models with no saved
   Splash assignment. Incompatible models, draft helpers, targets missing a

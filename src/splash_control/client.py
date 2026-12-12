@@ -75,19 +75,22 @@ class OMLXClient:
         auth = settings.get("auth")
         if not isinstance(server, dict) or not isinstance(tls, dict):
             raise ClientError("oMLX server settings are unavailable")
-        host = server.get("host")
-        tls_enabled = tls.get("enabled") is True
-        port = tls.get("port") if tls_enabled else server.get("port")
-        if not isinstance(host, str) or host not in _LOOPBACK_HOSTS:
+        configured_hosts = server.get("host")
+        hosts = configured_hosts.split(",") if isinstance(configured_hosts, str) else []
+        # oMLX keeps its local HTTP listener on IPv4 loopback when public TLS is enabled.
+        host = "127.0.0.1" if tls.get("enabled") is True else next(
+            (value.strip() for value in hosts if value.strip() in _LOOPBACK_HOSTS), None
+        )
+        port = server.get("port")
+        if host is None:
             raise ClientError("oMLX endpoint is not loopback-only")
         if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
             raise ClientError("oMLX endpoint port is invalid")
         api_key = auth.get("api_key") if isinstance(auth, dict) else None
         if not isinstance(api_key, str):
             api_key = ""
-        scheme = "https" if tls_enabled else "http"
         authority = "[::1]" if host == "::1" else host
-        return cls(OMLXEndpoint(f"{scheme}://{authority}:{port}", api_key), timeout)
+        return cls(OMLXEndpoint(f"http://{authority}:{port}", api_key), timeout)
 
     def _request(
         self, method: str, path: str, *, payload: dict[str, Any] | None = None

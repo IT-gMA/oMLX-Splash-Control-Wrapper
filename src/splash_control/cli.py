@@ -230,6 +230,13 @@ def build_parser(program: str = "omlx-splash") -> argparse.ArgumentParser:
         _configure_command(child, command.name)
     catalog = subparsers.add_parser("catalog", help="List models from oMLX or offline settings.")
     _add_json(catalog)
+    connection = subparsers.add_parser("connection", help="Probe the configured local oMLX gateway.")
+    _add_json(connection)
+    sampling = subparsers.add_parser(
+        "sampling", help="Preview explicit sampling overrides for one exact model in live oMLX."
+    )
+    _add_model(sampling)
+    _add_json(sampling)
     preferences = subparsers.add_parser("policy", help="Read or save a checkpoint-bound next-load policy.")
     _add_model(preferences)
     _add_policy(preferences)
@@ -407,6 +414,23 @@ def _unload_command(namespace: argparse.Namespace, context: CLIContext) -> tuple
     return operations.checked_unload(context, namespace.model, stop_active=namespace.stop_active), "ok"
 
 
+def _connection_command(context: CLIContext) -> dict[str, Any]:
+    try:
+        client = context.client(timeout=2.0)
+    except ClientError:
+        return {"schema_version": 1, "state": "unavailable"}
+    try:
+        health = client.health()
+    except ClientError:
+        health = None
+    reachable = isinstance(health, dict) and health.get("status") == "healthy"
+    return {
+        "schema_version": 1,
+        "state": "reachable" if reachable else "unreachable",
+        "endpoint": client.endpoint.to_dict(),
+    }
+
+
 def _doctor_command(_: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
     checks: dict[str, Any] = {}
     try:
@@ -459,6 +483,10 @@ def _topic_text(_: CLIContext, topic: str) -> str:
 def _dispatch(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
     if namespace.command == "catalog":
         return operations.catalog(context), "ok"
+    if namespace.command == "connection":
+        return _connection_command(context), "ok"
+    if namespace.command == "sampling":
+        return operations.sampling_preview(context, namespace.model), "ok"
     if namespace.command == "policy":
         if namespace.save or namespace.reset:
             result = operations.save_preferences(
