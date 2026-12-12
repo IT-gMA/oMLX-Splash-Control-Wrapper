@@ -48,6 +48,17 @@ struct CoreBridgeTests {
     }
 
     @Test
+    func v5LifecycleProgressStaysScopedToTheSelectedAction() {
+        let loading = LifecycleOperation.loading("Exact Model")
+        let unloading = LifecycleOperation.unloading("Exact Model")
+
+        #expect(loading.isActive(for: "Exact Model"))
+        #expect(unloading.isActive(for: "Exact Model"))
+        #expect(!loading.isActive(for: "Other Model"))
+        #expect(!unloading.isActive(for: "Other Model"))
+    }
+
+    @Test
     func parsesExactModelRows() throws {
         let model = try #require(ModelSummary.parse([
             "id": "Exact Model",

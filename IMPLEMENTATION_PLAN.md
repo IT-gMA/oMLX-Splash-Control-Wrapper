@@ -398,6 +398,7 @@ Session 1: web/source discovery and compatibility contracts, pure resolver + fix
 | B2 | 2026-12-12 | Native Load did not auto-activate the installed wrapper, so an inactive launcher produced `wrapper_not_active`. | V2 |
 | B3 | 2026-12-12 | Native model controls had no model-specific Unload path. | V3 |
 | B4 | 2026-12-12 | oMLX cached an unavailable-after-failure state, so a corrected launcher still received a 409 until the model catalog was refreshed. | V4 |
+| B5 | 2026-12-12 | The lifecycle spinner occupied an independent toolbar container instead of the selected Load/Unload action slot. | V5 |
 
 - V1: For every inspect, status, receipt, CLI and GUI load, Splash Control never
   emits, injects, saves or displays a model context value. Upstream
@@ -411,6 +412,9 @@ Session 1: web/source discovery and compatibility contracts, pure resolver + fix
 - V4: A 409 carrying “unavailable after a previous load failure” refreshes the
   idle oMLX model catalog once and retries the same load; all other 409
   responses remain explicit failures.
+- V5: Every lifecycle progress indicator belongs to the selected model's
+  rightmost Load/Unload action slot. Busy-to-idle transitions keep that slot's
+  dimensions stable and never create a separate toolbar placeholder.
 
 ## 13. Revision history and completion boundary
 

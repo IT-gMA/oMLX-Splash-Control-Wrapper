@@ -51,16 +51,20 @@ validation remain pending.
 
 ## Model lifecycle and context follow-up
 
-- The native app keeps its progress indicator inside a fixed 24-point toolbar slot.
+- The native app morphs the selected model's rightmost Load/Unload icon into
+  its progress indicator inside the existing toolbar pill. There is no
+  independent leading spinner container.
 - The API guard refuses to load with another real model loaded or loading. The
   app offers model-specific Stop & Unload and refreshes its view afterward.
 - Context and sampling are configured in oMLX. Splash Control reports offload
   settings and the wrapper adds only MoE and PLE arguments.
 - Legacy companion context values are ignored. Explicit registration changes
   only `integrations.splash_path`.
-- The current package passed 93 Python tests plus 10 subtests, five Swift
+- The current package passed 93 Python tests plus 10 subtests, six Swift
   tests, generated-docs and diff checks, strict app signature verification,
   and the temporary-home install/rollback rehearsal.
+- The spinner-specific app upgrade is backed up at
+  `~/.omlx/splash-control/backups/spinner-upgrade-20261212-184803`.
 - The `/Applications` app and installed Python payload now match this revision.
   A final native Qwen4 Load/Unload smoke left oMLX healthy, Qwen4 Idle, no
   active or waiting requests, and virtual MarkItDown available.

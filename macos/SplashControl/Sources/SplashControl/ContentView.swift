@@ -127,14 +127,6 @@ struct ContentView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    ZStack {
-                        if model.busy {
-                            ProgressView().controlSize(.mini)
-                                .accessibilityLabel("oMLX operation in progress")
-                        }
-                    }.frame(width: 24, height: 24)
-                }
                 ToolbarItemGroup {
                     Button {
                         Task { await model.inspectSelected() }
@@ -151,14 +143,24 @@ struct ContentView: View {
                         Button {
                             model.confirmation = .unload(selected)
                         } label: {
-                            Label("Unload", systemImage: "eject")
+                            LifecycleActionLabel(
+                                title: "Unload",
+                                systemImage: "eject",
+                                busyLabel: "Unloading \(selected.displayName)",
+                                busy: model.lifecycleBusy(for: selected.id)
+                            )
                         }
                         .disabled(selected.loading || model.offline || model.busy || model.pendingUnloads.contains(selected.id))
                     } else {
                         Button {
                             if !model.presentKnownBlockers(for: selected) { model.confirmation = .load(selected) }
                         } label: {
-                            Label("Load", systemImage: "play.fill")
+                            LifecycleActionLabel(
+                                title: "Load",
+                                systemImage: "play.fill",
+                                busyLabel: "Loading \(selected.displayName)",
+                                busy: model.lifecycleBusy(for: selected.id)
+                            )
                         }
                         .disabled(!selected.isSplash || selected.loading || model.offline || model.busy || model.settingsFingerprint == nil)
                     }
@@ -178,6 +180,33 @@ struct ContentView: View {
                 }
             }
         }
+    }
+}
+
+private struct LifecycleActionLabel: View {
+    let title: String
+    let systemImage: String
+    let busyLabel: String
+    let busy: Bool
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            ZStack {
+                if busy {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .transition(.opacity.combined(with: .scale(scale: 0.75)))
+                } else {
+                    Image(systemName: systemImage)
+                        .transition(.opacity.combined(with: .scale(scale: 0.75)))
+                }
+            }
+            .frame(width: 18, height: 18)
+            .accessibilityLabel(busy ? busyLabel : title)
+        }
+        .animation(.smooth(duration: 0.2), value: busy)
     }
 }
 

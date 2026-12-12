@@ -35,3 +35,7 @@ separate from the isolated fixture and dry-run results below.
   saved/runtime context 800,768, zero active/waiting requests, and only virtual
   MarkItDown loaded. The installed companion config contains no legacy context
   field.
+- The final toolbar polish removed the independent spinner container. The
+  selected model's rightmost Load/Unload action now morphs in place to a small
+  progress indicator with a smooth transition. The app-only upgrade backup is
+  `~/.omlx/splash-control/backups/spinner-upgrade-20261212-184803`.

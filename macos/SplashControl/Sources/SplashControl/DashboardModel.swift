@@ -1,6 +1,22 @@
 import Foundation
 import SwiftUI
 
+enum LifecycleOperation: Equatable {
+    case loading(String)
+    case unloading(String)
+
+    var modelID: String {
+        switch self {
+        case .loading(let modelID), .unloading(let modelID):
+            return modelID
+        }
+    }
+
+    func isActive(for selectedID: String) -> Bool {
+        modelID == selectedID
+    }
+}
+
 @MainActor
 final class DashboardModel: ObservableObject {
     @Published var models: [ModelSummary] = []
@@ -20,6 +36,7 @@ final class DashboardModel: ObservableObject {
     @Published var confirmation: ModelAction?
     @Published var blockingModels: [ModelSummary] = []
     @Published private(set) var pendingUnloads: Set<String> = []
+    @Published private(set) var lifecycleOperation: LifecycleOperation?
     @Published var offline = true
     @Published var inheritanceApproved = false
     @Published var settingsFingerprint: String?
@@ -154,6 +171,8 @@ final class DashboardModel: ObservableObject {
 
     func load(_ target: ModelSummary) async {
         guard target.isSplash, !offline, !busy else { return }
+        lifecycleOperation = .loading(target.id)
+        defer { lifecycleOperation = nil }
         blockingModels = []
         await perform { bridge in
             let reply = try await bridge.run(.load(model: target.id))
@@ -167,6 +186,8 @@ final class DashboardModel: ObservableObject {
 
     func unload(_ target: ModelSummary) async {
         guard !target.isVirtual, !offline, !busy, !pendingUnloads.contains(target.id) else { return }
+        lifecycleOperation = .unloading(target.id)
+        defer { lifecycleOperation = nil }
         await perform { bridge in
             let reply = try await bridge.run(.unload(model: target.id))
             if reply["state"] as? String == "unload_requested" {
@@ -177,6 +198,10 @@ final class DashboardModel: ObservableObject {
             }
         }
         if errorMessage == nil { await refreshModels() }
+    }
+
+    func lifecycleBusy(for modelID: String) -> Bool {
+        lifecycleOperation?.isActive(for: modelID) == true
     }
 
     func save(reset: Bool = false, reload: Bool = false) async {
