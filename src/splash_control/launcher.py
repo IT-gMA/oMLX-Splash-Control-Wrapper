@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+_SIZE = re.compile(r"[1-9][0-9]*[KMGTP]", re.ASCII)
 _MEMORY_FLAGS = ("--expert-memory", "--ple-memory")
 _BOOLEAN_PROTECTED = ("--offline", "--no-webui")
 _VALUED_PROTECTED = (
@@ -40,7 +42,7 @@ def _flag_values(argv: Sequence[str], flag: str) -> list[str]:
     while index < len(argv):
         token = argv[index]
         if token == flag:
-            if index + 1 >= len(argv):
+            if index + 1 >= len(argv) or argv[index + 1].startswith("--"):
                 raise LaunchError(f"{flag} has no value")
             values.append(argv[index + 1])
             index += 2
@@ -68,7 +70,7 @@ def _validate_additions(additions: Sequence[str]) -> None:
     seen: set[str] = set()
     for index in range(0, len(additions), 2):
         flag, value = additions[index : index + 2]
-        if flag not in _MEMORY_FLAGS or not value:
+        if flag not in _MEMORY_FLAGS or not (value in {"off", "auto"} or (value.isascii() and value.isdecimal() and int(value) > 0) or _SIZE.fullmatch(value)):
             raise LaunchError(f"unsupported launcher addition: {flag}")
         if flag in seen:
             raise LaunchError(f"launcher additions repeat {flag}")

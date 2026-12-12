@@ -21,7 +21,7 @@ _ALLOWED_TOP_LEVEL = {
     "models",
 }
 _ALLOWED_POLICY_KEYS = {"expert_memory", "ple"}
-_ALLOWED_MODEL_KEYS = _ALLOWED_POLICY_KEYS | {"inherit_approved"}
+_ALLOWED_MODEL_KEYS = _ALLOWED_POLICY_KEYS | {"inherit_approved", "checkpoint_fingerprint"}
 _PLE_VALUES = {"inherit", "on", "auto", "off"}
 
 
@@ -74,7 +74,10 @@ def _validate_model(model_id: Any, model: Any) -> None:
     if not isinstance(approved, bool):
         raise ConfigError("inherit_approved must be a boolean")
     for key, policy in model.items():
-        if key != "inherit_approved":
+        if key == "checkpoint_fingerprint":
+            if not isinstance(policy, str) or len(policy) != 64 or any(c not in "0123456789abcdef" for c in policy):
+                raise ConfigError("invalid checkpoint fingerprint")
+        elif key != "inherit_approved":
             _validate_policy(key, policy)
 
 
@@ -92,9 +95,9 @@ def validate_config(value: Any) -> dict[str, Any]:
     unknown = set(value) - _ALLOWED_TOP_LEVEL
     if unknown:
         raise ConfigError(f"unsupported companion config fields: {sorted(unknown)!r}")
-    if value.get("schema_version") != 1:
+    if type(value.get("schema_version")) is not int or value["schema_version"] != 1:
         raise ConfigError("unsupported companion config schema")
-    if not isinstance(value.get("enabled", False), bool):
+    if not isinstance(value.get("enabled"), bool):
         raise ConfigError("enabled must be a boolean")
     real_path = value.get("real_splash_path")
     if not isinstance(real_path, str) or not Path(real_path).is_absolute():
@@ -128,7 +131,7 @@ def load_config(path: str | Path) -> LoadedConfig:
 @contextmanager
 def _exclusive_lock(path: Path) -> Iterator[None]:
     lock_path = path.with_name(path.name + ".lock")
-    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    descriptor = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     os.fchmod(descriptor, 0o600)
     try:
         flock(descriptor, LOCK_EX)

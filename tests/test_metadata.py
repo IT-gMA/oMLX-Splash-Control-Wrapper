@@ -4,7 +4,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from splash_control.metadata import MetadataError, inspect_checkpoint
+from splash_control.metadata import (
+    MetadataError,
+    inspect_checkpoint,
+    validate_checkpoint_provenance,
+)
 
 
 def write_safetensors(path: Path, tensors: dict[str, tuple[str, list[int], bytes]]) -> None:
@@ -287,6 +291,71 @@ class MetadataTests(unittest.TestCase):
             self.assertEqual(metadata.format, "gguf")
             self.assertEqual(metadata.tensor_count, 1)
             self.assertEqual(metadata.moe.state, "unsupported")
+
+    def test_reads_generated_split_gguf_from_exact_original_sources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "models" / "model"
+            generated = root / "generated" / "model"
+            split = generated / "split"
+            split.mkdir(parents=True)
+            source.mkdir(parents=True)
+            names = ["model-00001-of-00002.gguf", "model-00002-of-00002.gguf"]
+            for index, name in enumerate(names):
+                part = source / name
+                write_gguf(part, [(f"tensor.{index}", 1, [1], bytes([index + 1]) * 2)])
+                (split / name).symlink_to(part)
+            (generated / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5_text",
+                        "omlx_gguf": {
+                            "source": str(source / names[0]),
+                            "parts": [f"split/{name}" for name in names],
+                            "directory": str(source),
+                            "source_parts": names,
+                        },
+                    }
+                )
+            )
+
+            metadata = inspect_checkpoint(generated)
+            validate_checkpoint_provenance(generated, [root / "models"])
+
+            self.assertEqual(metadata.format, "gguf")
+            self.assertEqual(metadata.tensor_count, 2)
+            self.assertEqual(metadata.shard_count, 2)
+
+    def test_rejects_generated_gguf_link_mismatch_and_escaping_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "models" / "model"
+            generated = root / "generated" / "model"
+            source.mkdir(parents=True)
+            (generated / "split").mkdir(parents=True)
+            first = source / "first.gguf"
+            second = source / "second.gguf"
+            write_gguf(first, [("first", 1, [1], b"x" * 2)])
+            write_gguf(second, [("second", 1, [1], b"y" * 2)])
+            (generated / "split/first.gguf").symlink_to(second)
+            (generated / "split/second.gguf").symlink_to(second)
+            config = {
+                "model_type": "qwen3_5_text",
+                "omlx_gguf": {
+                    "parts": ["split/first.gguf", "split/second.gguf"],
+                    "directory": str(source),
+                    "source_parts": ["first.gguf", "second.gguf"],
+                },
+            }
+            (generated / "config.json").write_text(json.dumps(config))
+
+            with self.assertRaisesRegex(MetadataError, "does not link"):
+                inspect_checkpoint(generated)
+
+            config["omlx_gguf"]["source_parts"][0] = "../outside.gguf"
+            (generated / "config.json").write_text(json.dumps(config))
+            with self.assertRaisesRegex(MetadataError, "unsafe GGUF part path"):
+                inspect_checkpoint(generated)
 
     def test_rejects_out_of_range_safetensors_header(self):
         with tempfile.TemporaryDirectory() as temporary:

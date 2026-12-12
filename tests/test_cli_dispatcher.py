@@ -10,7 +10,7 @@ from unittest.mock import patch
 from splash_control import cli
 from splash_control.config import save_config
 from splash_control.dispatcher import main as dispatcher_main
-from splash_control.state import claim_pending, list_pending
+
 
 
 class FakeInspection:
@@ -102,8 +102,8 @@ class CLILiveServeTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def result(self):
-        feature = SimpleNamespace(effective="stream", memory_fit="managed")
-        ple = SimpleNamespace(effective="auto", memory_fit="managed")
+        feature = SimpleNamespace(effective="stream", memory_fit="managed", arguments=("--expert-memory", "1234"))
+        ple = SimpleNamespace(effective="auto", memory_fit="managed", arguments=("--ple-memory", "auto"))
         policy = SimpleNamespace(
             argument_additions=("--expert-memory", "1234", "--ple-memory", "auto"),
             reason_codes=(),
@@ -134,56 +134,86 @@ class CLILiveServeTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "wrapper_not_installed")
         self.assertFalse((self.control / "runtime").exists())
 
-    def test_verified_claim_is_required_before_live_success(self):
-        checkpoint = self.root / "checkpoint"
-        checkpoint.mkdir()
+    def test_load_refuses_unbound_policy_before_request(self):
+        from splash_control import operations
+        context = cli.CLIContext()
+        context.companion_home = self.control
+        context.config_path = self.control / "config.json"
+        context.omlx_home = self.omlx
+        context.state_root = self.control / "runtime"
+        with patch("splash_control.operations.verify_engine"), patch(
+            "splash_control.operations.inspect_model", return_value=self.result()
+        ), patch.object(context, "client") as client:
+            with self.assertRaisesRegex(ValueError, "save the policy"):
+                operations.checked_load(context, "Exact Model", {}, 5)
+            client.return_value.load_model.assert_not_called()
 
-        class ClaimingClient:
-            def __init__(inner):
-                inner.runtime = self.control / "runtime"
-
-            def load_model(inner, model_id):
-                record = list_pending(inner.runtime)[0]
-                claim_pending(
-                    inner.runtime,
-                    record,
-                    checkpoint_fingerprint=record.checkpoint_fingerprint,
-                    launcher_pid=123,
-                )
-                return {"loaded": model_id}
-
+    def test_managed_reload_checks_context_and_fresh_launch_evidence(self):
+        from splash_control import operations
+        state = {"loaded": True, "posts": []}
         result = self.result()
-        with patch.dict(os.environ, self.environment), patch(
-            "splash_control.cli._inspection", return_value=result
+        result.entry.loaded = True
+        result.entry.settings["max_context_window"] = 8192
+        context = cli.CLIContext()
+        context.companion_home = self.control
+        context.config_path = self.control / "config.json"
+        context.omlx_home = self.omlx
+        context.state_root = self.control / "runtime"
+        loaded = context.config(required=True)
+        loaded.document["models"]["Exact Model"] = {"checkpoint_fingerprint": "a" * 64}
+        result.metadata.fingerprint = "a" * 64
+        save_config(context.config_path, loaded.document)
+        def unload(model):
+            state["posts"].append(("unload", model))
+            state["loaded"] = False
+            return {"status": "ok"}
+        def load(model):
+            state["posts"].append(("load", model))
+            state["loaded"] = True
+        client = SimpleNamespace(
+            activity=lambda: {"total_active_requests": 0, "total_waiting_requests": 0},
+            models=lambda: {"models": [{"id": "Exact Model", "loaded": state["loaded"], "is_loading": False}]},
+            models_status=lambda: {"models": [{"id": "Exact Model", "max_context_window": 8192}]},
+            load_model=load, unload_model=unload,
+        )
+        evidence = {"recorded_at": float("inf"), "checkpoint_fingerprint": "a" * 64,
+                    "policy": list(result.policy.argument_additions)}
+        with patch.object(context, "client", return_value=client), patch(
+            "splash_control.operations.verify_engine"
+        ), patch("splash_control.operations.inspect_model", return_value=result), patch(
+            "splash_control.operations.receipt", return_value=evidence
         ):
-            context = cli.CLIContext()
-            with patch.object(context, "client", return_value=ClaimingClient()):
-                value, _ = cli._serve_command(self.namespace, context)
+            answer = operations.checked_load(context, "Exact Model", {}, 5, reload=True)
+        self.assertEqual(state["posts"], [("unload", "Exact Model"), ("load", "Exact Model")])
+        self.assertEqual(answer["advertised_context"], 8192)
+        self.assertFalse(answer["runtime_residency_verified"])
 
-        self.assertEqual(value["state"], "loaded_with_verified_wrapper_claim")
-        self.assertEqual(list_pending(self.control / "runtime")[0].status, "claimed")
-
-    def test_unclaimed_load_removes_pending_state_and_fails(self):
-        checkpoint = self.root / "checkpoint"
-        checkpoint.mkdir()
-
-        class NonClaimingClient:
-            def load_model(self, model_id):
-                return {"loaded": model_id}
-
-        with patch.dict(os.environ, self.environment), patch(
-            "splash_control.cli._inspection", return_value=self.result()
-        ):
-            context = cli.CLIContext()
-            with patch.object(context, "client", return_value=NonClaimingClient()):
-                with self.assertRaises(cli.CLIError) as caught:
-                    cli._serve_command(self.namespace, context)
-
-        self.assertEqual(caught.exception.code, "wrapper_not_claimed")
-        self.assertEqual(list_pending(self.control / "runtime"), ())
+    def test_busy_unload_never_posts(self):
+        from splash_control import operations
+        context = SimpleNamespace(state_root=self.control / "runtime")
+        client = SimpleNamespace(
+            models=lambda: {"models": [{"id": "Exact", "loaded": True, "is_loading": False}]},
+            activity=lambda: {"total_active_requests": 1, "total_waiting_requests": 0},
+            unload_model=lambda _: self.fail("must not send a destructive unload while busy"),
+        )
+        context.client = lambda: client
+        with self.assertRaisesRegex(ValueError, "active or queued"):
+            operations.checked_unload(context, "Exact")
 
 
 class DispatcherTests(unittest.TestCase):
+    def setUp(self):
+        contract = patch("splash_control.dispatcher.verified_commands", return_value=frozenset())
+        self.addCleanup(contract.stop)
+        self.contract = contract.start()
+
+    def test_collision_and_unknown_binary_forward_upstream(self):
+        for known in (None, frozenset({"splash-serve"})):
+            self.contract.return_value = known
+            with patch("splash_control.dispatcher.os.execve") as upstream:
+                dispatcher_main(["splash-serve", "--help"])
+                self.assertEqual(upstream.call_args.args[1][1:], ["splash-serve", "--help"])
+
     def make_official(self, directory: Path, code: int) -> Path:
         path = directory / "Official CLI With Spaces"
         path.write_text(

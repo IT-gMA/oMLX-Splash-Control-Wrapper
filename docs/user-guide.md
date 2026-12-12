@@ -66,7 +66,7 @@ duplicates it.
 
 ## Precedence
 
-Protected upstream arguments → explicit session override (CLI/GUI) → saved
+Protected upstream arguments → explicit dry-run override (CLI/GUI) → saved
 companion model override → effective oMLX model/profile settings → global
 Splash values already in the actual launch argv → Splash defaults.
 
@@ -99,3 +99,17 @@ loads nothing.
   that is expected; Splash Control owns those controls instead.
 - Header math estimates resident bytes. Achieved residency, hit rates, and
   context come from Splash runtime status/logs, not from the preview.
+
+## Save a policy before a real load
+
+In Memory, choose the desired expert and PLE modes, then select **Save for next
+load**. Edit and review the two settings independently. The opt-in for stored
+oMLX memory preferences controls whether existing off settings can request full
+residency. **Reset companion override** removes the saved record for the selected
+checkpoint. **Apply & Reload** saves the record, checks the local integration and
+current activity, and asks oMLX to reload when safe.
+
+For the CLI, use the exact model ID and the configuration fingerprint printed by
+`omlx-splash policy --model MODEL_ID --json`. Pass that value as
+`--expected-fingerprint` with `--save` or `--reset`. Use
+`--approve-inheritance` to opt in to an existing oMLX off setting.

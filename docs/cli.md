@@ -10,12 +10,12 @@ Check for drift with `PYTHONPATH=src python3 -m splash_control.docs --check`.
 
 ```text
 usage: omlx-splash [-h] [--version]
-                   {serve,inspect,status,unload,doctor,update,help} ...
+                   {serve,inspect,status,unload,doctor,update,catalog,policy,help} ...
 
 Splash Control: exact policy control and diagnostics for official oMLX Splash.
 
 positional arguments:
-  {serve,inspect,status,unload,doctor,update,help}
+  {serve,inspect,status,unload,doctor,update,catalog,policy,help}
     serve               Load one exact model through the existing oMLX Splash
                         lifecycle.
     inspect             Inspect exact checkpoint capabilities and resolved
@@ -26,6 +26,8 @@ positional arguments:
                         compatibility state.
     update              Check public upstream release metadata without
                         installing software.
+    catalog             List models from oMLX or offline settings.
+    policy              Read or save a checkpoint-bound next-load policy.
     help                Show an offline documentation topic.
 
 options:
@@ -37,15 +39,15 @@ options:
 
 ```text
 Splash Control extensions (companion, not upstream oMLX):
-  splash-serve    Resolve policy, record a one-time load correlation, and request oMLX load.
-  splash-inspect  Read checkpoint headers and settings only.
-  splash-status   Report model discovery and public server status without inference.
-  splash-unload   Use the official management route; never kill a child directly.
-  splash-doctor   Perform local checks; no upstream network request.
-  splash-update   Network access is explicit and disabled by --offline.
+  splash-serve       Request a model load through oMLX with its checkpoint-bound saved policy.
+  splash-inspect     Read checkpoint headers and settings only.
+  splash-status      Report model discovery and public server status without inference.
+  splash-unload      Use the official management route; never kill a child directly.
+  splash-doctor      Perform local checks; no upstream network request.
+  splash-update      Network access is explicit and disabled by --offline.
 
 Examples:
-  omlx splash-serve --model Qwen4-35B-A3B-oQ4e-mtp --dry-run
+  omlx splash-serve --model MODEL_ID --dry-run
   omlx splash-doctor
   omlx-splash help maintenance
 ```
@@ -57,7 +59,7 @@ Load one exact model through the existing oMLX Splash lifecycle.
 ```text
 usage: omlx-splash serve [-h] --model MODEL [--moe-ssd-offload VALUE]
                          [--ple-ssd-offload | --no-ple-ssd-offload]
-                         [--dry-run] [--timeout TIMEOUT] [--json]
+                         [--dry-run] [--reload] [--timeout TIMEOUT] [--json]
 
 Load one exact model through the existing oMLX Splash lifecycle.
 
@@ -65,16 +67,24 @@ options:
   -h, --help            show this help message and exit
   --model MODEL         Exact installed oMLX model ID.
   --moe-ssd-offload VALUE
-                        Routed experts: 5%-95%, binary/decimal size, auto,
-                        off, or inherit.
+                        Resident routed-expert bytes: 5%–95%, a size such as
+                        12G (binary GiB), auto, off, or inherit. Exactly 95%
+                        streams. A fixed size above 95% requests full
+                        residency.
   --ple-ssd-offload     Stream the entire supported N-gram table with
                         automatic row cache.
   --no-ple-ssd-offload  Request a fully resident PLE table after safety
                         checks.
   --dry-run             Resolve only; no state or load writes.
+  --reload              Explicitly unload an idle model before applying its
+                        saved policy.
   --timeout TIMEOUT     Maximum seconds to wait for the official oMLX load
                         request.
   --json                Emit the stable JSON envelope.
+
+Preview memory overrides with --dry-run. Save policy for live loads with omlx-
+splash policy. 70% targets 70% of routed-expert bytes before store overhead.
+See omlx-splash help maintenance.
 ```
 
 ## `inspect` (`splash-inspect`)
@@ -156,16 +166,63 @@ options:
   --json                Emit the stable JSON envelope.
 ```
 
+## `catalog`
+
+```text
+usage: omlx-splash catalog [-h] [--json]
+
+options:
+  -h, --help  show this help message and exit
+  --json      Emit the stable JSON envelope.
+```
+
+## `policy`
+
+```text
+usage: omlx-splash policy [-h] --model MODEL [--moe-ssd-offload VALUE]
+                          [--ple-ssd-offload | --no-ple-ssd-offload] [--json]
+                          [--save | --reset] [--approve-inheritance]
+                          [--expected-fingerprint EXPECTED_FINGERPRINT]
+
+options:
+  -h, --help            show this help message and exit
+  --model MODEL         Exact installed oMLX model ID.
+  --moe-ssd-offload VALUE
+                        Resident routed-expert bytes: 5%–95%, a size such as
+                        12G (binary GiB), auto, off, or inherit. Exactly 95%
+                        streams. A fixed size above 95% requests full
+                        residency.
+  --ple-ssd-offload     Stream the entire supported N-gram table with
+                        automatic row cache.
+  --no-ple-ssd-offload  Request a fully resident PLE table after safety
+                        checks.
+  --json                Emit the stable JSON envelope.
+  --save                Save for the next load.
+  --reset               Remove the companion override.
+  --approve-inheritance
+                        Apply stored oMLX memory preferences including
+                        explicit off values.
+  --expected-fingerprint EXPECTED_FINGERPRINT
+                        Companion configuration fingerprint from a policy
+                        read.
+```
+
+## Live policy
+
+Use dry-run options for previews. Save checkpoint-bound preferences for a future load.
+The reviewed upstream pair is validated before managed streaming. The dispatcher forwards
+ambiguous aliases to upstream when its parser fingerprint is unknown.
+
 ## Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | Generic operation failure |
+| 1 | Unexpected operation failure |
 | 2 | Usage error |
 | 3 | Compatibility / policy refusal |
 | 4 | oMLX server unavailable or load/unload failure |
-| 5 | State / wrapper-claim failure |
+| 5 | State, safety check, or launch evidence unavailable |
 | 6 | Configuration error |
 
 ## JSON envelope

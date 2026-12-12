@@ -39,7 +39,7 @@ class CatalogTests(unittest.TestCase):
         self.assertRegex(sanitized, r"^omlx/model-[0-9a-f]{8}$")
         self.assertNotIn("--", truncated.rsplit("-", 1)[0])
 
-    def test_resolves_exact_active_profile_as_overlay(self):
+    def test_resolves_already_applied_profile_without_replaying_saved_template(self):
         settings = {
             "version": 3,
             "models": {
@@ -71,8 +71,8 @@ class CatalogTests(unittest.TestCase):
 
         self.assertEqual(source, "omlx_profile")
         self.assertEqual(active, "profile-one")
-        self.assertEqual(effective["max_context_window"], 32768)
-        self.assertEqual(effective["moe_expert_offload_resident_fraction"], 0.7)
+        self.assertEqual(effective["max_context_window"], 8192)
+        self.assertEqual(effective["moe_expert_offload_resident_fraction"], 0.25)
         self.assertEqual(effective["external_engine"], "splash")
 
     def test_discovery_settings_are_authoritative(self):

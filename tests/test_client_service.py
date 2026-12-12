@@ -3,10 +3,13 @@ import struct
 import tempfile
 import threading
 import unittest
+from io import BytesIO
+from email.message import Message
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from splash_control.client import ClientError, OMLXClient, OMLXEndpoint
+from splash_control.client import ClientError, OMLXClient, OMLXEndpoint, _NoRedirect
 from splash_control.service import inspect_model
 
 
@@ -62,12 +65,31 @@ def write_safetensors(path: Path) -> None:
     path.write_bytes(struct.pack("<Q", len(header)) + header + payload)
 
 
+def write_gguf(path: Path) -> None:
+    key = b"general.architecture"
+    architecture = b"qwen35"
+    tensor = b"token_embd.weight"
+    body = bytearray(b"GGUF")
+    body.extend(struct.pack("<IQQ", 3, 1, 1))
+    body.extend(struct.pack("<Q", len(key)) + key + struct.pack("<I", 8))
+    body.extend(struct.pack("<Q", len(architecture)) + architecture)
+    body.extend(struct.pack("<Q", len(tensor)) + tensor)
+    body.extend(struct.pack("<I", 1))
+    body.extend(struct.pack("<QIQ", 1, 1, 0))
+    body.extend(b"\0" * ((-len(body)) % 32))
+    body.extend(b"xx")
+    path.write_bytes(body)
+
+
 class ClientTests(unittest.TestCase):
     def setUp(self):
         RecordingHandler.requests = []
         RecordingHandler.redirect = False
         RecordingHandler.model_document = {"models": []}
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), RecordingHandler)
+        try:
+            self.server = ThreadingHTTPServer(("127.0.0.1", 0), RecordingHandler)
+        except PermissionError as exc:
+            self.skipTest(f"host sandbox denied a test socket: {exc}")
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         host, port = self.server.server_address
@@ -110,6 +132,47 @@ class ClientTests(unittest.TestCase):
             )
             with self.assertRaises(ClientError):
                 OMLXClient.from_settings(path)
+
+
+class TransportTests(unittest.TestCase):
+    def test_request_encodes_exact_id_and_keeps_bearer_out_of_projection(self):
+        from urllib.request import ProxyHandler
+        client = OMLXClient(OMLXEndpoint("http://[::1]:8000", "fixture-token"))
+        response = BytesIO(b'{"accepted":true}')
+        response.status = 202
+        with patch.object(client.opener, "open", return_value=response) as transport:
+            self.assertTrue(client.load_model("Exact Model / snow")["accepted"])
+        request = transport.call_args.args[0]
+        self.assertTrue(request.full_url.endswith("Exact%20Model%20%2F%20snow/load"))
+        self.assertEqual(request.method, "POST")
+        self.assertEqual(request.get_header("Authorization"), "Bearer fixture-token")
+        self.assertNotIn("fixture-token", repr(client.endpoint))
+        self.assertFalse(any(isinstance(h, ProxyHandler) for h in client.opener.handlers))
+
+    def test_redirect_is_not_followed(self):
+        from urllib.error import HTTPError
+        from urllib.request import HTTPHandler, build_opener
+        from urllib.response import addinfourl
+
+        class RedirectFixture(HTTPHandler):
+            def http_open(self, request):
+                headers = Message()
+                headers["Location"] = "http://127.0.0.1:8000/redirected"
+                headers["Content-Type"] = "application/json"
+                if request.selector == "/redirected":
+                    raise AssertionError("redirect was followed")
+                response = addinfourl(BytesIO(b""), headers, request.full_url, 302)
+                response.msg = "redirect"
+                return response
+
+        with self.assertRaises(HTTPError) as error:
+            build_opener(RedirectFixture(), _NoRedirect()).open("http://127.0.0.1:8000/admin/api/models")
+        self.assertEqual(error.exception.code, 302)
+
+    def test_activity_uses_nested_pinned_schema(self):
+        client = OMLXClient(OMLXEndpoint("http://127.0.0.1:8000", ""))
+        with patch.object(client, "_request", return_value={"active_models": {"total_active_requests": 0}}):
+            self.assertEqual(client.activity()["total_active_requests"], 0)
 
 
 class OfflineClientError:
@@ -197,7 +260,7 @@ class ServiceTests(unittest.TestCase):
 
             self.assertEqual(result.catalog_source, "omlx_discovery")
             self.assertEqual(result.entry.settings_source, "omlx_profile")
-            self.assertEqual(result.entry.settings["max_context_window"], 32768)
+            self.assertEqual(result.entry.settings["max_context_window"], 8192)
             self.assertEqual(result.metadata.moe.state, "unsupported")
 
     def test_offline_exact_model_fallback_has_no_live_requirement(self):
@@ -211,6 +274,38 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(result.catalog_source, "offline_files")
             self.assertEqual(result.entry.model_path, model.resolve())
             self.assertTrue(result.warnings)
+
+    def test_live_generated_gguf_uses_verified_source_inside_model_root(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            model_id = "Exact Model"
+            home, model = self.make_home(root, model_id)
+            source = model / "model.gguf"
+            generated = home / "gguf" / model_id
+            generated.mkdir(parents=True)
+            write_gguf(source)
+            (generated / "model.gguf").symlink_to(source)
+            (generated / "config.json").write_text(
+                json.dumps(
+                    {
+                        "model_type": "qwen3_5_text",
+                        "omlx_gguf": {
+                            "parts": ["model.gguf"],
+                            "directory": str(model),
+                            "source_parts": ["model.gguf"],
+                        },
+                    }
+                )
+            )
+            client = FakeDiscovery(
+                {"models": [{"id": model_id, "model_path": str(generated)}]}
+            )
+
+            result = inspect_model(model_id, home=home, client=client)
+
+            self.assertEqual(result.entry.model_path, generated.resolve())
+            self.assertEqual(result.metadata.format, "gguf")
+            self.assertEqual(result.metadata.moe.state, "unsupported")
 
 
 if __name__ == "__main__":

@@ -3,6 +3,12 @@ import Testing
 
 struct CoreBridgeTests {
     @Test
+    func copiedArgumentsQuoteMetacharactersAndApostrophes() {
+        #expect(CoreBridge.shellWord("Exact O'Model $(x)") == "'Exact O'\\''Model $(x)'")
+        #expect(CoreBridge.shellWord("") == "''")
+    }
+
+    @Test
     func dryRunKeepsValuesAsArguments() {
         let command = CoreCommand.dryRun(
             model: "Exact Model With Spaces",

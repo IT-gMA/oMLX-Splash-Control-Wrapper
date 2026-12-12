@@ -540,7 +540,7 @@ def resolve_policy(
     engine = model_settings.get("external_engine")
     explicit_expert = "expert_memory" in override_values and override_values["expert_memory"] is not None
     explicit_ple = "ple" in override_values and override_values["ple"] is not None
-    if engine not in (None, "splash") and (explicit_expert or explicit_ple):
+    if engine != "splash" and (explicit_expert or explicit_ple):
         raise ResolutionError("engine_not_splash", "the selected model is not configured for Splash")
 
     expert_selected, expert_source = _selected_policy(
@@ -550,7 +550,7 @@ def resolve_policy(
     expert_upstream = _find_upstream_value(upstream_argv, "--expert-memory", "expert")
     ple_upstream = _find_upstream_value(upstream_argv, "--ple-memory", "ple")
 
-    if engine not in (None, "splash"):
+    if engine != "splash":
         not_splash_expert = FeatureResolution(
             capability=metadata.moe.state,
             requested=None,

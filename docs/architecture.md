@@ -7,7 +7,7 @@ SwiftUI app ──argv JSON──▶ omlx-splash CLI ──▶ resolver + metada
                               │                      │
                               │                      └─▶ oMLX admin API (loopback)
                               ▼
-                    pending-launch state ──▶ wrapper (launcher)
+                    checkpoint-bound policy ──▶ wrapper (launcher)
                               │                      │
                               └──────────────▶ real Splash (execve, argv preserved)
 ```
@@ -15,7 +15,7 @@ SwiftUI app ──argv JSON──▶ omlx-splash CLI ──▶ resolver + metada
 - **Canonical core (Python, stdlib only)** — `resolver.py` (pure policy),
   `metadata.py` (bounded safetensors/GGUF header inspection), `catalog.py`
   (exact discovery + settings/profile resolution), `config.py` (schema-v1
-  owner-only config), `state.py` (one-time pending-launch records),
+  owner-only config), `managed.py` (staged identity and launch records),
   `launcher.py` (pure argv planner), `wrapper.py` (launcher entry point),
   `client.py` (loopback oMLX client), `service.py` (inspection service),
   `cli.py` (`omlx-splash`), `dispatcher.py` (optional `omlx` dispatcher),
@@ -35,11 +35,17 @@ Models are keyed by exact oMLX model ID plus a checkpoint fingerprint
 staged Splash repo ID uses oMLX's pinned `splash_repo_id` algorithm
 (`omlx/<slug>-<sha1[:8]>`, optional documented `:variant` suffix).
 
-A live `serve` writes a pending-launch record bound to the exact model,
-checkpoint path, and fingerprint *before* requesting the oMLX load. The
-wrapper recomputes the fingerprint, claims the record atomically (one-time,
-expiring), and only then appends verified-absent memory flags. Unmanaged
-loads (dashboard/API without a pending record) pass through unchanged.
+The companion saves a policy against the exact checkpoint fingerprint. On each
+child start, including supervised restarts, the wrapper verifies the staged model
+and the installed upstream fingerprints, reads the effective stored settings, and
+adds only memory flags that upstream does not own. Unsaved models pass through.
+A small launch record captures proposed arguments and forwarded context before
+exec. The CLI checks the current model state and the record after a load request.
+
+The pinned oMLX admin API supplies no request identifier to its child launcher.
+Per-invocation overrides are available in a dry run. A live load uses the
+persistent checkpoint-bound policy so an independent load cannot claim another
+caller's temporary settings.
 
 ## Ownership boundaries
 

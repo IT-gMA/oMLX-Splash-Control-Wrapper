@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import json
+import plistlib
 import os
 import shutil
-import stat
+import shlex
 import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from .config import save_config, validate_config
+from .config import ConfigError, load_config, save_config
 
 SCHEMA_VERSION = 1
 DEFAULT_REAL_SPLASH = "/opt/homebrew/bin/splash"
@@ -30,7 +31,9 @@ class InstallPlan:
     official_cli: Path
     source_root: Path
     install_dispatcher: bool
+    system_app: bool
     actions: tuple[str, ...]
+    app_bundle: Path | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -42,7 +45,9 @@ class InstallPlan:
             "official_cli": str(self.official_cli),
             "source_root": str(self.source_root),
             "install_dispatcher": self.install_dispatcher,
+            "system_app": self.system_app,
             "actions": list(self.actions),
+            "app_bundle": str(self.app_bundle) if self.app_bundle else None,
         }
 
 
@@ -70,18 +75,28 @@ def _atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _launcher_script(python: Path, source_root: Path) -> bytes:
+def _entrypoint(plan: InstallPlan, module: str) -> bytes:
+    q = shlex.quote
     return (
         "#!/bin/sh\n"
-        f"PYTHONPATH={source_root / 'src'} exec {python} -m splash_control.wrapper \"$@\"\n"
+        "unset PYTHONHOME PYTHONPATH\n"
+        "export SPLASH_CONTROL_ENTRYPOINT=\"$0\"\n"
+        f"export OMLX_HOME={q(str(plan.home / '.omlx'))}\n"
+        f"export SPLASH_CONTROL_HOME={q(str(plan.companion_home))}\n"
+        f"export SPLASH_CONTROL_OFFICIAL_OMLX={q(str(plan.official_cli))}\n"
+        f"cd {q(str(plan.companion_home / 'payload'))} || exit 1\n"
+        f"exec {q(str(plan.python))} -I -B run.py {q(module)} \"$@\"\n"
     ).encode("utf-8")
 
 
-def _cli_script(python: Path, source_root: Path, module: str) -> bytes:
-    return (
-        "#!/bin/sh\n"
-        f"PYTHONPATH={source_root / 'src'} exec {python} -m splash_control.{module} \"$@\"\n"
-    ).encode("utf-8")
+RUNNER = b"""import runpy
+import sys
+from pathlib import Path
+
+module = sys.argv.pop(1)
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'src'))
+runpy.run_module('splash_control.' + module, run_name='__main__')
+"""
 
 
 def _default_config(real_splash: Path) -> dict[str, Any]:
@@ -102,6 +117,8 @@ def plan_install(
     official_cli: str | Path | None = None,
     source_root: str | Path | None = None,
     install_dispatcher: bool = False,
+    system_app: bool = False,
+    app_bundle: str | Path | None = None,
 ) -> InstallPlan:
     resolved_home = Path(home).expanduser() if home is not None else Path.home()
     resolved_python = Path(python).expanduser() if python is not None else Path(sys.executable)
@@ -118,6 +135,8 @@ def plan_install(
         if source_root is not None
         else Path(__file__).resolve().parents[2]
     )
+    if not all(p.is_absolute() for p in (resolved_home, resolved_python, resolved_real, resolved_official, resolved_source)):
+        raise InstallError("installation paths must be absolute")
     if not _is_executable(resolved_python):
         raise InstallError(f"Python interpreter is not executable: {resolved_python}")
     if not _is_executable(resolved_real):
@@ -126,6 +145,8 @@ def plan_install(
         raise InstallError(f"official oMLX CLI is not available: {resolved_official}")
     if not (resolved_source / "src" / "splash_control" / "cli.py").is_file():
         raise InstallError(f"source tree is incomplete: {resolved_source}")
+    if system_app and app_bundle is None:
+        raise InstallError("system application installation requires an app bundle")
     companion_home = resolved_home / ".omlx" / "splash-control"
     actions = [
         f"create {companion_home} (0700)",
@@ -135,8 +156,15 @@ def plan_install(
     ]
     if install_dispatcher:
         actions.append(f"write {companion_home / 'bin' / 'omlx'} (0755, optional dispatcher)")
+    actions.append("copy companion Python modules, compatibility metadata and offline docs into payload/")
     actions.append("create runtime/ and upstream/ directories (0700)")
     actions.append("write install-manifest.json with rollback data")
+    app = Path(app_bundle).expanduser() if app_bundle else None
+    if app is not None:
+        _verify_app(app)
+        actions.append(
+            f"copy signed companion app to {_app_destination(resolved_home, system_app)}"
+        )
     return InstallPlan(
         home=resolved_home,
         companion_home=companion_home,
@@ -145,7 +173,9 @@ def plan_install(
         official_cli=resolved_official,
         source_root=resolved_source,
         install_dispatcher=install_dispatcher,
+        system_app=system_app,
         actions=tuple(actions),
+        app_bundle=app,
     )
 
 
@@ -169,78 +199,109 @@ def _current_splash_path(home: Path) -> str | None:
     return None
 
 
-def apply_install(plan: InstallPlan) -> dict[str, Any]:
-    """Install companion-owned files only. Never edits oMLX settings or PATH."""
-    companion = plan.companion_home
-    companion.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(companion, 0o700)
-    (companion / "runtime").mkdir(exist_ok=True, mode=0o700)
-    (companion / "upstream").mkdir(exist_ok=True, mode=0o700)
-    (companion / "bin").mkdir(exist_ok=True, mode=0o700)
-    for directory in ("runtime", "upstream", "bin"):
-        os.chmod(companion / directory, 0o700)
-
-    config_path = companion / "config.json"
-    if config_path.exists():
-        # Preserve an existing valid config; only fill in the real path if absent.
-        try:
-            from .config import load_config
-
-            existing = load_config(config_path).document
-            if existing.get("real_splash_path") != str(plan.real_splash):
-                existing["real_splash_path"] = str(plan.real_splash)
-                save_config(config_path, existing)
-        except Exception:
-            save_config(config_path, _default_config(plan.real_splash))
-    else:
-        save_config(config_path, _default_config(plan.real_splash))
-
-    _atomic_write(companion / "launcher", _launcher_script(plan.python, plan.source_root), 0o755)
-    _atomic_write(
-        companion / "bin" / "omlx-splash",
-        _cli_script(plan.python, plan.source_root, "cli"),
-        0o755,
-    )
-    if plan.install_dispatcher:
-        _atomic_write(
-            companion / "bin" / "omlx",
-            _cli_script(plan.python, plan.source_root, "dispatcher"),
-            0o755,
-        )
-
-    manifest: dict[str, Any] = {
-        "schema_version": SCHEMA_VERSION,
-        "companion_home": str(companion),
-        "python": str(plan.python),
-        "real_splash_path": str(plan.real_splash),
-        "official_cli_path": str(plan.official_cli),
-        "source_root": str(plan.source_root),
-        "install_dispatcher": plan.install_dispatcher,
-        "previous_splash_path": _current_splash_path(plan.home),
-        "files": [
-            "config.json",
-            "launcher",
-            "bin/omlx-splash",
-            *(["bin/omlx"] if plan.install_dispatcher else []),
-            "install-manifest.json",
-        ],
-    }
-    _atomic_write(
-        companion / "install-manifest.json",
-        (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"),
-        0o600,
-    )
-    return manifest
+def _app_destination(home: Path, system_app: bool = False) -> Path:
+    directory = Path("/Applications") if system_app else home / "Applications"
+    return directory / "Splash Control.app"
 
 
-def _remove_owned(companion: Path, relative: str) -> None:
-    target = companion / relative
+def _verify_app(app: Path) -> None:
+    if not app.is_absolute() or app.is_symlink():
+        raise InstallError("app bundle must be an absolute directory")
     try:
-        target.unlink()
-    except FileNotFoundError:
-        pass
-    except IsADirectoryError:
-        shutil.rmtree(target)
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    except (OSError, plistlib.InvalidFileException) as exc:
+        raise InstallError("could not verify app bundle identity") from exc
+    if info.get("CFBundleIdentifier") != "local.splash-control.omlx" or not _is_executable(app / "Contents/MacOS/SplashControl"):
+        raise InstallError("app bundle is not Splash Control")
+
+
+def _validate_layout(home: Path, companion: Path) -> None:
+    if companion != home / ".omlx" / "splash-control" or not home.is_absolute():
+        raise InstallError("companion home must be the standard directory under the selected home")
+    paths = (home / ".omlx", companion, companion / "bin", companion / "runtime", companion / "upstream",
+             companion / "payload", companion / "config.json", companion / "install-manifest.json")
+    if any(path.is_symlink() for path in paths):
+        raise InstallError("installation destinations must not be symbolic links")
+
+
+def apply_install(plan: InstallPlan) -> dict[str, Any]:
+    """Install only into the selected companion directory."""
+    companion = plan.companion_home
+    _validate_layout(plan.home, companion)
+    owned = ("launcher", "bin/omlx-splash", "bin/omlx", "payload", "install-manifest.json")
+    if any((companion / name).exists() or (companion / name).is_symlink() for name in owned):
+        raise InstallError("installation already exists or contains conflicting files")
+    destination_app = _app_destination(plan.home, plan.system_app)
+    if plan.app_bundle is not None:
+        _verify_app(plan.app_bundle)
+        if any(path.is_symlink() for path in (destination_app.parent, destination_app)) or destination_app.exists():
+            raise InstallError("existing app or unsafe application directory")
+    source = plan.source_root
+    if (companion / "config.json").exists():
+        existing = load_config(companion / "config.json")
+        if Path(existing.document["real_splash_path"]) != plan.real_splash:
+            raise InstallError("preserved preferences refer to another Splash executable")
+
+    companion.parent.mkdir(parents=True, exist_ok=True)
+    companion.mkdir(exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(prefix=".install-", dir=companion) as temporary:
+        stage = Path(temporary)
+        payload = stage / "payload"
+        modules = payload / "src" / "splash_control"
+        modules.mkdir(parents=True)
+        for item in sorted((source / "src" / "splash_control").glob("*.py")):
+            shutil.copyfile(item, modules / item.name)
+        for folder, pattern in (("docs", "*.md"), ("compatibility", "*.json")):
+            (payload / folder).mkdir()
+            for item in sorted((source / folder).glob(pattern)):
+                shutil.copyfile(item, payload / folder / item.name)
+        shutil.copyfile(source / "README.md", payload / "README.md")
+        (payload / "run.py").write_bytes(RUNNER)
+        files = {"launcher": "wrapper", "bin/omlx-splash": "cli"}
+        if plan.install_dispatcher:
+            files["bin/omlx"] = "dispatcher"
+        for name, module in files.items():
+            _atomic_write(stage / name, _entrypoint(plan, module), 0o755)
+        manifest = {
+            "schema_version": SCHEMA_VERSION, "companion_home": str(companion),
+            "python": str(plan.python), "real_splash_path": str(plan.real_splash),
+            "official_cli_path": str(plan.official_cli), "install_dispatcher": plan.install_dispatcher,
+            "system_app": plan.system_app, "app_installed": plan.app_bundle is not None,
+            "previous_splash_path": _current_splash_path(plan.home),
+            "files": [*files, "payload", "install-manifest.json"],
+        }
+        _atomic_write(stage / "install-manifest.json", (json.dumps(manifest, indent=2) + "\n").encode())
+        for folder in ("runtime", "upstream", "bin"):
+            (companion / folder).mkdir(exist_ok=True, mode=0o700)
+        config = companion / "config.json"
+        if not config.exists():
+            save_config(config, _default_config(plan.real_splash))
+        placed = []
+        app_installed = False
+        try:
+            if plan.app_bundle is not None:
+                destination_app.parent.mkdir(exist_ok=True)
+                with tempfile.TemporaryDirectory(prefix=".splash-control-", dir=destination_app.parent) as app_temp:
+                    staged_app = Path(app_temp) / "Splash Control.app"
+                    shutil.copytree(plan.app_bundle, staged_app, symlinks=True)
+                    _verify_app(staged_app)
+                    if destination_app.exists() or destination_app.is_symlink():
+                        raise InstallError("application destination appeared during installation")
+                    os.rename(staged_app, destination_app)
+                    app_installed = True
+            for name in ["payload", *files, "install-manifest.json"]:
+                destination = companion / name
+                if destination.exists() or destination.is_symlink():
+                    raise InstallError(f"conflicting installation destination: {name}")
+                os.rename(stage / name, destination)
+                placed.append(name)
+        except (InstallError, OSError):
+            if app_installed:
+                shutil.rmtree(destination_app)
+            for name in reversed(placed):
+                os.rename(companion / name, stage / name)
+            raise
+    return manifest
 
 
 def apply_uninstall(
@@ -249,33 +310,45 @@ def apply_uninstall(
     companion_home: str | Path | None = None,
     remove_data: bool = False,
 ) -> dict[str, Any]:
-    resolved_home = Path(home).expanduser() if home is not None else Path.home()
-    companion = (
-        Path(companion_home).expanduser()
-        if companion_home is not None
-        else resolved_home / ".omlx" / "splash-control"
-    )
-    manifest = _read_json_object(companion / "install-manifest.json") or {}
-    files = manifest.get("files")
-    if not isinstance(files, list) or not files:
-        files = ["config.json", "launcher", "bin/omlx-splash", "bin/omlx", "install-manifest.json"]
-    removed: list[str] = []
-    for relative in files:
-        if not isinstance(relative, str):
-            continue
-        _remove_owned(companion, relative)
-        removed.append(relative)
+    selected = Path(home).expanduser() if home is not None else Path.home()
+    companion = Path(companion_home).expanduser() if companion_home else selected / ".omlx" / "splash-control"
+    _validate_layout(selected, companion)
+    registered = _current_splash_path(selected)
+    if registered and Path(registered).expanduser().resolve() == (companion / "launcher").resolve():
+        raise InstallError("restore the original Splash launcher before uninstalling")
+    manifest_path = companion / "install-manifest.json"
+    manifest = _read_json_object(manifest_path)
+    if not manifest or manifest.get("companion_home") != str(companion) or manifest.get("schema_version") != SCHEMA_VERSION:
+        raise InstallError("a valid companion installation manifest is required")
+    uninstall_app = manifest.get("app_installed") is True
+    system_app = manifest.get("system_app") is True
+    destination_app = _app_destination(selected, system_app)
+    if uninstall_app and destination_app.exists():
+        if destination_app.parent.is_symlink():
+            raise InstallError("application directory must not be a symbolic link")
+        _verify_app(destination_app)
+    files = ["launcher", "bin/omlx-splash"]
+    if manifest.get("install_dispatcher") is True:
+        files.append("bin/omlx")
+    for name in files:
+        if (companion / name).is_dir():
+            raise InstallError(f"unexpected directory at installed file: {name}")
+    for name in files:
+        (companion / name).unlink(missing_ok=True)
+    payload = companion / "payload"
+    if payload.is_dir():
+        shutil.rmtree(payload)
+    if uninstall_app and destination_app.exists():
+        shutil.rmtree(destination_app)
+    manifest_path.unlink()
+    removed = [*files, "payload", "install-manifest.json"]
+    if uninstall_app:
+        removed.append(str(destination_app))
     if remove_data:
-        shutil.rmtree(companion, ignore_errors=True)
+        shutil.rmtree(companion)
         removed.append("<companion_home>")
-    return {
-        "schema_version": SCHEMA_VERSION,
-        "companion_home": str(companion),
-        "removed": removed,
-        "data_removed": remove_data,
-        "previous_splash_path": manifest.get("previous_splash_path"),
-        "note": "oMLX settings.json was not modified; restore integrations.splash_path manually if it was changed.",
-    }
+    return {"schema_version": SCHEMA_VERSION, "companion_home": str(companion), "removed": removed,
+            "data_removed": remove_data, "previous_splash_path": manifest.get("previous_splash_path")}
 
 
 def _emit(value: Any, *, as_json: bool) -> None:
@@ -297,6 +370,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     install_parser.add_argument("--official-cli", help="Absolute official oMLX CLI path.")
     install_parser.add_argument("--source-root", help="Companion source root.")
     install_parser.add_argument("--install-dispatcher", action="store_true", help="Also install the optional omlx dispatcher into companion bin/.")
+    install_parser.add_argument("--system-app", action="store_true", help="Install Splash Control.app under /Applications instead of ~/Applications.")
+    install_parser.add_argument("--app-bundle", help="Optional packaged Splash Control.app to install under the selected home.")
     install_parser.add_argument("--dry-run", action="store_true", help="Print the plan only; write nothing.")
     install_parser.add_argument("--json", action="store_true", help="Emit JSON.")
     uninstall_parser = subparsers.add_parser("uninstall", help="Remove companion-owned files.")
@@ -314,6 +389,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 official_cli=args.official_cli,
                 source_root=args.source_root,
                 install_dispatcher=args.install_dispatcher,
+                system_app=args.system_app,
+                app_bundle=args.app_bundle,
             )
             if args.dry_run:
                 _emit(plan.to_dict(), as_json=args.json)
@@ -328,7 +405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         _emit(result, as_json=args.json)
         return 0
-    except InstallError as exc:
+    except (InstallError, ConfigError, OSError) as exc:
         envelope = {"schema_version": SCHEMA_VERSION, "state": "error", "code": "install_failed", "message": str(exc)}
         if getattr(args, "json", False):
             print(json.dumps(envelope, indent=2, sort_keys=True))

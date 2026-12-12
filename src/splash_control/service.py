@@ -15,7 +15,12 @@ from .catalog import (
     resolve_file_settings,
 )
 from .client import ClientError, OMLXClient
-from .metadata import CheckpointMetadata, inspect_checkpoint
+from .metadata import (
+    CheckpointMetadata,
+    MetadataError,
+    inspect_checkpoint,
+    validate_checkpoint_provenance,
+)
 from .resolver import PolicyResolution, resolve_policy
 
 MAX_GLOBAL_SETTINGS_BYTES = 8 * 1024 * 1024
@@ -155,6 +160,10 @@ def inspect_model(
     if model_id not in catalog:
         raise InspectionError(f"exact model ID was not discovered: {model_id}")
     entry = catalog[model_id]
+    try:
+        validate_checkpoint_provenance(entry.model_path, _model_roots(global_settings))
+    except MetadataError as exc:
+        raise InspectionError(str(exc)) from exc
     metadata = inspect_checkpoint(entry.model_path, model_id=model_id)
     policy = resolve_policy(
         model_id=model_id,

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "retrieved_at": "2026-12-11T00:00:00Z",
-  "status": "discovery_only",
+  "status": "fixture_tested",
   "platform": {
     "os": "macOS 27.2.1",
     "architecture": "arm64",
@@ -38,13 +38,13 @@
     "splash_status_has_streamed_experts": true,
     "splash_status_has_streamed_table": true,
     "admin_load_bearer": true,
-    "admin_unload_bearer": "unverified_session_only"
+    "admin_unload_bearer": "verified_installed_source"
   },
   "tests": {
-    "resolver_unit": "partial",
-    "launcher": "not_run",
-    "admin_mutation": "not_run",
-    "native_ui": "not_run",
+    "resolver_unit": "passed",
+    "launcher": "fixture_passed",
+    "admin_mutation": "fixture_only",
+    "native_ui": "offline_fixture_passed",
     "live_runtime": "not_run"
   }
 }

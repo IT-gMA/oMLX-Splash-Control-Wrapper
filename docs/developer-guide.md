@@ -5,8 +5,9 @@
 ```text
 src/splash_control/   canonical Python core (stdlib only, Python ≥3.11)
 macos/SplashControl/  SwiftUI companion (Swift tools 6.0, macOS 14+)
+  Resources/AppIcon/  approved PNG, iconset, ICNS, and integrity manifest
 tests/                Python unit/integration tests (unittest style, pytest-compatible)
-scripts/              install.sh / uninstall.sh (thin wrappers over installer.py)
+scripts/              package-app.sh, rehearse.py, install.sh, uninstall.sh
 docs/                 user, architecture, contracts, compatibility, maintenance, …
 compatibility/        machine-readable tested-pair record
 reports/              verification evidence
@@ -58,10 +59,33 @@ PYTHONPATH=src python3 -m splash_control.cli serve --model <ExactID> --dry-run -
 
 ```sh
 scripts/install.sh --dry-run --json
-HOME=/tmp/sc-fixture-home scripts/install.sh --json   # isolated rehearsal
+scripts/package-app.sh
+PYTHONPATH=src python3 scripts/rehearse.py "$PWD/.build/package/Splash-Control.app"
 scripts/uninstall.sh --json                          # removes owned files only
 ```
 
-The installer writes only under `~/.omlx/splash-control/`. It never edits
+The installer writes under `~/.omlx/splash-control/` and can place the app under the selected home’s `Applications` directory. It never edits
 oMLX settings or PATH. Live activation is a separate manual step
 (`docs/rollback.md`).
+
+## Application icon
+
+The approved 1024 px PNG, ten-representation iconset, ICNS, and SHA-256 manifest
+live in `macos/SplashControl/Resources/AppIcon/`. `scripts/package-app.sh`
+verifies the manifest, copies `SplashControl.icns` into
+`Contents/Resources/`, and writes the matching `CFBundleIconFile` metadata
+before ad hoc signing. Do not edit or crop the artwork during packaging.
+
+When an approved replacement icon package is supplied, replace the resources
+as a set, then rebuild the production icon resources from the retained master:
+
+```sh
+sh scripts/rebuild-app-icon.sh
+scripts/package-app.sh
+```
+
+The rebuild script uses Apple `sips` to create the ten standard and Retina
+representations and the Python standard library to write the ICNS container.
+It validates the ICNS by extracting the ten expected PNGs with `iconutil` and
+refreshes the SHA-256 manifest. Browser or dashboard screenshots do not verify
+Finder, Dock, or Command-Tab icon appearance.

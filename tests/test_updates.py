@@ -11,7 +11,7 @@ OMLX_RELEASES = [
     {
         "tag_name": "v0.9.0rc1",
         "draft": False,
-        "prerelease": True,
+        "prerelease": False,
         "published_at": "2026-12-10T00:00:00Z",
         "html_url": "https://example.invalid/omlx-rc",
     },
@@ -61,8 +61,8 @@ class UpdateTests(unittest.TestCase):
             omlx = result["projects"]["omlx"]
             self.assertEqual(omlx["latest_stable"]["tag"], "v0.8.5")
             self.assertEqual(omlx["latest_prerelease"]["tag"], "v0.9.0rc1")
-            self.assertEqual(omlx["compatibility"], "tested")
-            self.assertEqual(result["projects"]["splash"]["compatibility"], "tested")
+            self.assertEqual(omlx["compatibility"], "fixture-tested")
+            self.assertEqual(result["projects"]["splash"]["compatibility"], "fixture-tested")
             self.assertNotIn("v9.0.0", json.dumps(result))
             self.assertTrue((Path(temporary) / "cache" / "release-cache.json").is_file())
 

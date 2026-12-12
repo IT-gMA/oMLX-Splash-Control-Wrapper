@@ -8,6 +8,7 @@ struct ModelSummary: Identifiable, Hashable {
     let architecture: String
     let engine: String
     let loaded: Bool
+    let loadKnown: Bool
     let loading: Bool
 
     var isSplash: Bool { engine == "splash" }
@@ -27,6 +28,7 @@ struct ModelSummary: Identifiable, Hashable {
             architecture: (object["config_model_type"] as? String) ?? "unknown",
             engine: (settings["external_engine"] as? String) ?? "native",
             loaded: (object["loaded"] as? Bool) ?? false,
+            loadKnown: object["loaded"] is Bool,
             loading: (object["is_loading"] as? Bool) ?? false
         )
     }
@@ -49,6 +51,8 @@ struct PolicySummary {
     let expertEffective: String
     let expertSource: String
     let expertPercent: String
+    let residentBytes: Int64?
+    let nonresidentBytes: Int64?
     let pleEffective: String
     let pleSource: String
     let additions: [String]
@@ -61,6 +65,8 @@ struct PolicySummary {
         expertEffective = (expert["effective"] as? String) ?? "unknown"
         expertSource = (expert["source"] as? String) ?? "unknown"
         expertPercent = (expert["resident_percent"] as? String) ?? ""
+        residentBytes = (expert["resident_bytes"] as? NSNumber)?.int64Value
+        nonresidentBytes = (expert["nonresident_bytes"] as? NSNumber)?.int64Value
         pleEffective = (ple["effective"] as? String) ?? "unknown"
         pleSource = (ple["source"] as? String) ?? "unknown"
         additions = object["argument_additions"] as? [String] ?? []
@@ -70,6 +76,8 @@ struct PolicySummary {
 
 struct InspectionSummary {
     let fingerprint: String
+    let path: String
+    let requestedContext: Int?
     let format: String
     let architecture: String
     let checkpointBytes: Int64
@@ -84,9 +92,13 @@ struct InspectionSummary {
               let policy = object["policy"] as? [String: Any] else {
             return nil
         }
+        let model = object["model"] as? [String: Any]
+        let settings = model?["settings"] as? [String: Any]
         let checkpointBytes = (metadata["checkpoint_bytes"] as? NSNumber)?.int64Value ?? 0
         return InspectionSummary(
             fingerprint: (metadata["fingerprint"] as? String) ?? "",
+            path: (metadata["checkpoint_path"] as? String) ?? "",
+            requestedContext: settings?["max_context_window"] as? Int,
             format: (metadata["format"] as? String) ?? "unknown",
             architecture: (metadata["architecture"] as? String) ?? "unknown",
             checkpointBytes: checkpointBytes,

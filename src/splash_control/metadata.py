@@ -6,7 +6,7 @@ import re
 import struct
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 DEFAULT_MAX_HEADER_BYTES = 64 * 1024 * 1024
 MAX_CONFIG_BYTES = 8 * 1024 * 1024
@@ -422,6 +422,10 @@ def inspect_safetensors(
                 raise MetadataError(f"index tensor missing from shard header: {name}")
             tensors[name] = _parse_tensor(name, header[name], shard_name, data_size)
 
+    for shard_name in shard_names:
+        extents = sorted((v.start, v.end) for v in tensors.values() if v.shard == shard_name and v.end > v.start)
+        if any(right[0] < left[1] for left, right in zip(extents, extents[1:])):
+            raise MetadataError("overlapping tensor storage in safetensors shard")
     architecture = _architecture(config)
     moe, ple, expert_bytes, ple_bytes, expert_count, ple_count = _feature_capabilities(
         architecture, tensors
@@ -493,25 +497,51 @@ class _GgufReader:
         return None
 
 
-def _validate_gguf_part(directory: Path, allowed_root: Path, name: Any) -> Path:
+def _gguf_part_name(name: Any) -> Path:
     if not isinstance(name, str):
         raise MetadataError("omlx_gguf part name must be a string")
     lexical = Path(name)
     if not name or lexical.is_absolute() or ".." in lexical.parts or "." in lexical.parts:
         raise MetadataError(f"unsafe GGUF part path: {name!r}")
-    path = (directory / lexical).resolve()
+    if lexical.suffix.lower() != ".gguf":
+        raise MetadataError(f"invalid GGUF part: {name}")
+    return lexical
+
+
+def _validate_gguf_part(directory: Path, allowed_root: Path, name: Any) -> Path:
+    lexical = _gguf_part_name(name)
+    try:
+        path = (directory / lexical).resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise MetadataError(f"invalid GGUF part: {name}") from exc
     try:
         path.relative_to(allowed_root)
     except ValueError as exc:
         raise MetadataError(
             f"GGUF part resolves outside its authorized model root: {name!r}"
         ) from exc
-    if lexical.suffix.lower() != ".gguf" or not path.is_file():
+    if not path.is_file():
         raise MetadataError(f"invalid GGUF part: {name}")
     return path
 
 
-def _gguf_source_paths(source: dict[str, Any]) -> list[Path]:
+def _validate_generated_gguf_link(root: Path, name: Any, source: Path) -> Path:
+    lexical = _gguf_part_name(name)
+    path = root / lexical
+    if not path.is_symlink():
+        raise MetadataError(f"generated GGUF part is not a symlink: {name}")
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise MetadataError(f"invalid generated GGUF part: {name}") from exc
+    if resolved != source or not path.is_file():
+        raise MetadataError(
+            f"generated GGUF part does not link to its source_parts entry: {name}"
+        )
+    return path
+
+
+def _gguf_source_paths(root: Path, source: dict[str, Any]) -> list[Path]:
     directory_value = source.get("directory")
     parts = source.get("parts")
     if not isinstance(directory_value, str) or not isinstance(parts, list) or not parts:
@@ -520,23 +550,58 @@ def _gguf_source_paths(source: dict[str, Any]) -> list[Path]:
     if not directory.is_dir():
         raise MetadataError(f"GGUF source directory does not exist: {directory}")
     allowed_root = directory.parent.parent if directory.parent.name == "snapshots" else directory
+    source_parts = source.get("source_parts")
+    if source_parts is None:
+        source_names = parts
+    elif (
+        not isinstance(source_parts, list)
+        or not source_parts
+        or len(source_parts) != len(parts)
+    ):
+        raise MetadataError("omlx_gguf source_parts must match generated parts")
+    else:
+        source_names = source_parts
     paths = [
         _validate_gguf_part(directory, allowed_root, name)
-        for name in parts
+        for name in source_names
     ]
     if len(set(paths)) != len(paths):
         raise MetadataError("omlx_gguf source contains duplicate parts")
+    if source_parts is not None:
+        generated = [
+            _validate_generated_gguf_link(root, name, original)
+            for name, original in zip(parts, paths, strict=True)
+        ]
+        if len(set(generated)) != len(generated):
+            raise MetadataError("omlx_gguf generated parts contains duplicates")
     return paths
 
 
 def _gguf_paths(root: Path, config: dict[str, Any]) -> list[Path]:
     source = config.get("omlx_gguf")
     if isinstance(source, dict):
-        return _gguf_source_paths(source)
+        return _gguf_source_paths(root, source)
     paths = sorted(root.glob("*.gguf"))
     if paths:
         return paths
     raise MetadataError("checkpoint has no GGUF source parts")
+
+
+def validate_checkpoint_provenance(path: str | Path, roots: Sequence[Path]) -> None:
+    """Require a checkpoint or generated GGUF source to live under model roots."""
+    root = Path(path).expanduser().resolve()
+    if not root.is_dir():
+        raise MetadataError(f"checkpoint directory does not exist: {root}")
+    allowed = tuple(Path(item).expanduser().resolve() for item in roots)
+    if any(root.is_relative_to(item) for item in allowed):
+        return
+    config, _ = _read_json(root / "config.json", MAX_CONFIG_BYTES, "model config")
+    source = config.get("omlx_gguf")
+    if not isinstance(source, dict):
+        raise MetadataError("checkpoint is outside configured model roots")
+    paths = _gguf_source_paths(root, source)
+    if any(not any(item.is_relative_to(root_item) for root_item in allowed) for item in paths):
+        raise MetadataError("generated GGUF source is outside configured model roots")
 
 
 def _gguf_tensor_bytes(type_id: int, dimensions: tuple[int, ...]) -> tuple[str, int | None]:

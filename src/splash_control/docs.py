@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -47,18 +49,32 @@ def render_cli_reference() -> str:
                 "",
             ]
         )
+    for name in ("catalog", "policy"):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            try:
+                build_parser().parse_args([name, "--help"])
+            except SystemExit as help_exit:
+                if help_exit.code:
+                    raise
+        lines.extend([f"## `{name}`", "", "```text", output.getvalue().rstrip(), "```", ""])
     lines.extend(
         [
+            "## Live policy",
+            "",
+            "Use dry-run options for previews. Save checkpoint-bound preferences for a future load.",
+            "The reviewed upstream pair is validated before managed streaming. The dispatcher forwards",
+            "ambiguous aliases to upstream when its parser fingerprint is unknown.",
+            "",
             "## Exit codes",
             "",
             "| Code | Meaning |",
             "| --- | --- |",
             "| 0 | Success |",
-            "| 1 | Generic operation failure |",
+            "| 1 | Unexpected operation failure |",
             "| 2 | Usage error |",
             "| 3 | Compatibility / policy refusal |",
             "| 4 | oMLX server unavailable or load/unload failure |",
-            "| 5 | State / wrapper-claim failure |",
+            "| 5 | State, safety check, or launch evidence unavailable |",
             "| 6 | Configuration error |",
             "",
             "## JSON envelope",

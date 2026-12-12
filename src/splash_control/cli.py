@@ -11,7 +11,10 @@ from typing import Any, Sequence
 from .client import ClientError, OMLXClient
 from .config import ConfigError, LoadedConfig, load_config
 from .service import InspectionError, ModelInspection, inspect_model
-from .state import StateError, discard_pending, list_pending, new_pending_launch, save_pending
+from . import operations
+from .catalog import CatalogError
+from .metadata import MetadataError
+from .resolver import ResolutionError
 
 EXIT_OK = 0
 EXIT_GENERIC = 1
@@ -52,7 +55,7 @@ COMMANDS = (
         "serve",
         "Load one exact model through the existing oMLX Splash lifecycle.",
         "splash-serve",
-        "Resolve policy, record a one-time load correlation, and request oMLX load.",
+        "Request a model load through oMLX with its checkpoint-bound saved policy.",
     ),
     CommandSpec(
         "inspect",
@@ -143,7 +146,7 @@ def _add_policy(parser: argparse.ArgumentParser) -> None:
         dest="expert_memory",
         default="inherit",
         metavar="VALUE",
-        help="Routed experts: 5%%-95%%, binary/decimal size, auto, off, or inherit.",
+        help="Resident routed-expert bytes: 5%%–95%%, a size such as 12G (binary GiB), auto, off, or inherit. Exactly 95%% streams. A fixed size above 95%% requests full residency.",
     )
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
@@ -170,6 +173,7 @@ def _configure_command(parser: argparse.ArgumentParser, name: str) -> None:
         parser.add_argument(
             "--dry-run", action="store_true", help="Resolve only; no state or load writes."
         )
+        parser.add_argument("--reload", action="store_true", help="Explicitly unload an idle model before applying its saved policy.")
         parser.add_argument(
             "--timeout",
             type=float,
@@ -190,6 +194,9 @@ def _configure_command(parser: argparse.ArgumentParser, name: str) -> None:
             action="store_true",
             help="Select latest prerelease candidates separately from stable releases.",
         )
+    if name == "serve":
+        parser.epilog = ("Preview memory overrides with --dry-run. Save policy for live loads with omlx-splash policy. "
+                         "70% targets 70% of routed-expert bytes before store overhead. See omlx-splash help maintenance.")
     if name != "help":
         _add_json(parser)
 
@@ -211,6 +218,17 @@ def build_parser(program: str = "omlx-splash") -> argparse.ArgumentParser:
     for command in COMMANDS:
         child = subparsers.add_parser(command.name, help=command.description)
         _configure_command(child, command.name)
+    catalog = subparsers.add_parser("catalog", help="List models from oMLX or offline settings.")
+    _add_json(catalog)
+    preferences = subparsers.add_parser("policy", help="Read or save a checkpoint-bound next-load policy.")
+    _add_model(preferences)
+    _add_policy(preferences)
+    _add_json(preferences)
+    edit = preferences.add_mutually_exclusive_group()
+    edit.add_argument("--save", action="store_true", help="Save for the next load.")
+    edit.add_argument("--reset", action="store_true", help="Remove the companion override.")
+    preferences.add_argument("--approve-inheritance", action="store_true", help="Apply stored oMLX memory preferences including explicit off values.")
+    preferences.add_argument("--expected-fingerprint", help="Companion configuration fingerprint from a policy read.")
     help_parser = subparsers.add_parser(
         "help", help="Show an offline documentation topic."
     )
@@ -218,16 +236,17 @@ def build_parser(program: str = "omlx-splash") -> argparse.ArgumentParser:
     return parser
 
 
-def extension_help_lines(program: str = "omlx") -> tuple[str, ...]:
+def extension_help_lines(program: str = "omlx", unavailable: frozenset[str] = frozenset()) -> tuple[str, ...]:
     lines = ["Splash Control extensions (companion, not upstream oMLX):"]
     for command in COMMANDS:
-        lines.append(f"  {command.dispatcher_name:<15} {command.summary}")
+        name = f"omlx-splash {command.name}" if command.dispatcher_name in unavailable else command.dispatcher_name
+        lines.append(f"  {name:<18} {command.summary}")
     lines.extend(
         [
             "",
             "Examples:",
-            f"  {program} splash-serve --model Qwen4-35B-A3B-oQ4e-mtp --dry-run",
-            f"  {program} splash-doctor",
+            f"  {program} splash-serve --model MODEL_ID --dry-run" if "splash-serve" not in unavailable else "  omlx-splash serve --model MODEL_ID --dry-run",
+            f"  {program} splash-doctor" if "splash-doctor" not in unavailable else "  omlx-splash doctor",
             "  omlx-splash help maintenance",
         ]
     )
@@ -315,89 +334,11 @@ def _require_live_wrapper(context: CLIContext) -> None:
         )
 
 
-def _validate_live_policy(namespace: argparse.Namespace, result: ModelInspection) -> None:
-    if result.entry.settings.get("external_engine") != "splash":
-        raise CLIError(
-            "engine_not_splash",
-            "the exact model is not assigned to the Splash external engine",
-            EXIT_COMPATIBILITY,
-        )
-    for feature in (result.policy.expert, result.policy.ple):
-        if feature.effective == "off" and feature.memory_fit != "verified":
-            raise CLIError(
-                "memory_preflight_unavailable",
-                "fully resident policy requires verified memory fit before a live load",
-                EXIT_COMPATIBILITY,
-            )
-    if (
-        namespace.expert_memory != "inherit"
-        and "expert_not_applicable" in result.policy.reason_codes
-    ):
-        raise CLIError(
-            "expert_not_applicable",
-            "explicit expert residency is unsupported for this checkpoint",
-            EXIT_COMPATIBILITY,
-        )
-
-
 def _serve_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
     if namespace.dry_run:
         return _inspect_command(namespace, context)
-    if namespace.timeout <= 0:
-        raise CLIError("timeout_invalid", "--timeout must be greater than zero", EXIT_USAGE)
-    loaded = context.config(required=True)
-    assert loaded is not None
-    if loaded.document["enabled"] is not True:
-        raise CLIError("companion_disabled", "Splash Control wrapper is not enabled", EXIT_CONFIG)
     _require_live_wrapper(context)
-    result = _inspection(namespace, context, require_live_discovery=True)
-    _validate_live_policy(namespace, result)
-    if result.entry.loaded or result.entry.is_loading:
-        raise CLIError(
-            "model_busy",
-            "model is already loaded or loading; explicit unload/reload is required",
-            EXIT_STATE,
-        )
-    record = new_pending_launch(
-        model_id=result.entry.model_id,
-        checkpoint_path=result.entry.model_path,
-        checkpoint_fingerprint=result.metadata.fingerprint,
-        argument_additions=result.policy.argument_additions,
-    )
-    save_pending(context.state_root, record)
-    try:
-        client = context.client(timeout=namespace.timeout)
-        response = client.load_model(result.entry.model_id)
-    except ClientError as exc:
-        discard_pending(context.state_root, record)
-        raise CLIError("load_failed", str(exc), EXIT_SERVER) from exc
-    claimed = [item for item in list_pending(context.state_root) if item.generation == record.generation]
-    if not claimed or claimed[0].status != "claimed":
-        discard_pending(context.state_root, record)
-        raise CLIError(
-            "wrapper_not_claimed",
-            "oMLX load completed without a verified Splash Control wrapper claim",
-            EXIT_STATE,
-        )
-    document = {
-        "schema_version": 1,
-        "state": "loaded_with_verified_wrapper_claim",
-        "model_id": result.entry.model_id,
-        "generation": record.generation,
-        "checkpoint_fingerprint": result.metadata.fingerprint,
-        "policy": result.policy.to_dict(),
-        "load_response": response,
-    }
-    if namespace.json:
-        return document, "ok"
-    return "\n".join(
-        [
-            f"Loaded: {result.entry.model_id}",
-            f"Generation: {record.generation}",
-            "Wrapper claim: verified",
-            f"Splash additions: {' '.join(result.policy.argument_additions) or '(none)'}",
-        ]
-    ), "ok"
+    return operations.checked_load(context, namespace.model, _overrides(namespace), namespace.timeout, reload=namespace.reload), "ok"
 
 
 def _status_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
@@ -406,33 +347,32 @@ def _status_command(namespace: argparse.Namespace, context: CLIContext) -> tuple
         discovery = client.models()
         document = {
             "endpoint": client.endpoint.to_dict(),
-            "status": client.status(),
-            "models": discovery["models"],
+            "status": operations.public_server_status(client.status()),
+            "models": [operations.public_row(row) for row in discovery["models"] if isinstance(row, dict)],
         }
         if namespace.model:
-            matches = [row for row in discovery["models"] if row.get("id") == namespace.model]
+            matches = [row for row in document["models"] if row.get("id") == namespace.model]
             if not matches:
                 raise CLIError("model_missing", f"exact model ID was not discovered: {namespace.model}", EXIT_USAGE)
             document["model"] = matches[0]
+            document["last_launch"] = operations.receipt(context, namespace.model)
+            try:
+                status = client.models_status()
+                runtime = next((row for row in status["models"] if row.get("id") == namespace.model), {})
+                document["advertised_context"] = runtime.get("max_context_window")
+                activity = client.activity()
+                document["memory_pressure"] = operations.public_pressure(activity.get("memory_pressure"))
+                active = next((row for row in activity.get("models", []) if row.get("id") == namespace.model), {})
+                document["activity"] = {key: active.get(key) for key in ("active_requests", "waiting_requests")}
+            except ClientError:
+                document["runtime_detail"] = "unavailable"
     except ClientError as exc:
         raise CLIError("server_unavailable", str(exc), EXIT_SERVER) from exc
     return document, "ok"
 
 
 def _unload_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
-    try:
-        client = context.client()
-        response = client.unload_model(namespace.model)
-    except ClientError as exc:
-        raise CLIError("unload_failed", str(exc), EXIT_SERVER) from exc
-    try:
-        for record in list_pending(context.state_root):
-            if record.model_id == namespace.model:
-                discard_pending(context.state_root, record)
-    except StateError as exc:
-        raise CLIError("state_cleanup_failed", str(exc), EXIT_STATE) from exc
-    document = {"model_id": namespace.model, "state": "unload_requested", "response": response}
-    return document, "ok"
+    return operations.checked_unload(context, namespace.model), "ok"
 
 
 def _doctor_command(_: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
@@ -449,10 +389,19 @@ def _doctor_command(_: argparse.Namespace, context: CLIContext) -> tuple[Any, st
         checks["omlx"] = {"state": "ok", **endpoint.endpoint.to_dict()}
     except ClientError as exc:
         checks["omlx"] = {"state": "offline", "error": str(exc)}
-    checks["wrapper_activation"] = {
-        "state": "not_verified",
-        "reason": "Live activation is approval-gated and is not performed by doctor.",
-    }
+    try:
+        registered = operations.registration(context)
+    except InspectionError:
+        registered = None
+    checks["wrapper_activation"] = {"configured_on_disk": registered, "current_server_verified": False}
+    from .updates import installed_versions
+    checks["installed_versions"] = installed_versions()
+    from .dispatcher import official_cli_path
+    from .contracts import verified_commands
+    import shutil
+    official = official_cli_path()
+    checks["official_cli"] = {"path": str(official), "resolved_from_path": shutil.which("omlx"),
+                              "registered_commands_verified": verified_commands(official) is not None}
     document = {"schema_version": 1, "checks": checks}
     return document, "ok"
 
@@ -463,6 +412,8 @@ def _topic_text(_: CLIContext, topic: str) -> str:
             topic, f"omlx-splash {topic}"
         ).format_help()
     aliases = {"overview": "README.md", "maintenance": "docs/maintenance.md"}
+    if topic not in {"overview", "maintenance", "user-guide", "developer-guide", "architecture", "contracts", "compatibility", "cli", "benchmark", "security", "rollback", "troubleshooting"}:
+        raise CLIError("unknown_topic", "unknown offline help topic", EXIT_USAGE)
     path = aliases.get(topic, f"docs/{topic}.md")
     root = Path(__file__).resolve().parents[2]
     target = (root / path).resolve()
@@ -474,7 +425,18 @@ def _topic_text(_: CLIContext, topic: str) -> str:
 
 
 def _dispatch(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
-    if namespace.command in {"inspect"}:
+    if namespace.command == "catalog":
+        return operations.catalog(context), "ok"
+    if namespace.command == "policy":
+        if namespace.save or namespace.reset:
+            result = operations.save_preferences(context, namespace.model, namespace.expert_memory, namespace.ple,
+                                                 namespace.approve_inheritance, namespace.expected_fingerprint, namespace.reset)
+        else:
+            loaded = context.config()
+            result = {"model_id": namespace.model, "fingerprint": loaded.fingerprint if loaded else None,
+                      "preferences": loaded.document.get("models", {}).get(namespace.model, {}) if loaded else {}}
+        return result, "ok"
+    if namespace.command == "inspect":
         return _inspect_command(namespace, context)
     if namespace.command == "serve":
         return _serve_command(namespace, context)
@@ -516,13 +478,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             print(f"Splash Control: {exc}", file=sys.stderr)
         return exc.exit_code
-    except (InspectionError, ConfigError, StateError, ClientError) as exc:
+    except (ValueError, RuntimeError, OSError) as exc:
         envelope = {"schema_version": 1, "state": "error", "code": "operation_failed", "message": str(exc)}
         if getattr(namespace, "json", False):
             print(json.dumps(envelope, indent=2, sort_keys=True))
         else:
             print(f"Splash Control: {exc}", file=sys.stderr)
-        return EXIT_GENERIC
+        if isinstance(exc, ClientError):
+            return EXIT_SERVER
+        if isinstance(exc, ConfigError):
+            return EXIT_CONFIG
+        if isinstance(exc, (InspectionError, ResolutionError, MetadataError, CatalogError)):
+            return EXIT_COMPATIBILITY
+        return EXIT_STATE
 
 
 if __name__ == "__main__":

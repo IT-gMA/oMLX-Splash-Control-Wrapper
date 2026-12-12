@@ -104,7 +104,7 @@ def _release_rows(raw: bytes) -> list[dict[str, Any]]:
                 "tag": tag,
                 "published_at": item.get("published_at"),
                 "url": item.get("html_url"),
-                "prerelease": item.get("prerelease") is True,
+                "prerelease": item.get("prerelease") is True or bool(re.search(r"(?:rc|alpha|beta|dev|preview)[.-]?\d*", tag, re.I)),
                 "immutable_commit": None,
             }
         )
@@ -166,7 +166,7 @@ def _project_result(
     tested_tag = tested.get("tested_tag") if isinstance(tested, dict) else None
     normalized = installed[1:] if installed and installed.startswith("v") else installed
     normalized_tested = tested_tag[1:] if isinstance(tested_tag, str) and tested_tag.startswith("v") else tested_tag
-    compatibility = "tested" if normalized and normalized == normalized_tested else "untested"
+    compatibility = "fixture-tested" if normalized and normalized == normalized_tested else "untested"
     return {
         "repository": _REPOSITORIES[name],
         "installed": installed,
@@ -179,7 +179,7 @@ def _project_result(
         "error": error,
         "next_action": (
             "Review official release source and run the compatibility gate."
-            if compatibility == "untested"
+            if compatibility != "runtime-tested"
             else "No upstream change is installed by this check."
         ),
     }
@@ -254,6 +254,11 @@ def run_update_check(
                 "projects": cache_projects,
                 "retrieval_time": retrieval_time,
             },
+        )
+    for project in projects.values():
+        project["candidate"] = (
+            project["latest_prerelease"] or project["latest_stable"]
+            if include_prereleases else project["latest_stable"]
         )
     return {
         "schema_version": SCHEMA_VERSION,

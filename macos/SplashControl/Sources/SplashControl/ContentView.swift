@@ -1,11 +1,10 @@
 import AppKit
-import Combine
 import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var model: DashboardModel
     private let tabs = ["Overview", "Memory", "Runtime", "Launch CLI", "Integration"]
-    private let runtimeTimer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationSplitView {
@@ -16,13 +15,17 @@ struct ContentView: View {
         .task {
             await model.refreshModels()
         }
-        .onChange(of: model.selectedID) { _, _ in
-            Task { await model.inspectSelected() }
-        }
-        .onReceive(runtimeTimer) { _ in
-            if model.activeTab == "Runtime" {
-                Task { await model.refreshModels() }
+        .task(id: model.selectedID) { await model.inspectSelected() }
+        .task(id: "\(model.activeTab):\(model.selectedID ?? ""):\(phase)") {
+            guard model.activeTab == "Runtime", phase == .active else { return }
+            while !Task.isCancelled {
+                await model.refreshRuntime()
+                try? await Task.sleep(for: .seconds(5))
             }
+        }
+        .confirmationDialog("Save policy and reload through oMLX?", isPresented: $model.confirmReload, titleVisibility: .visible) {
+            Button("Save and reload") { Task { await model.save(reload: true) } }
+            Button("Cancel", role: .cancel) {}
         }
         .alert("Splash Control error", isPresented: Binding(
             get: { model.errorMessage != nil },
@@ -42,7 +45,7 @@ struct ContentView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The app will request the official oMLX load route. No standalone Splash server is started.")
+            Text("oMLX will load this model using its saved companion policy.")
         }
     }
 
@@ -102,7 +105,7 @@ struct ContentView: View {
                     } label: {
                         Label("Load", systemImage: "play.fill")
                     }
-                    .disabled(!selected.isSplash || selected.loaded || selected.loading)
+                    .disabled(!selected.isSplash || selected.loaded || selected.loading || model.offline || model.busy || model.settingsFingerprint == nil)
                 }
             }
         } else {
@@ -140,9 +143,9 @@ private struct SidebarView: View {
             Divider()
             HStack {
                 Image(systemName: "circle.fill")
-                    .foregroundStyle(model.errorMessage == nil ? .green : .red)
+                    .foregroundStyle(model.offline ? .orange : .green)
                     .font(.caption2)
-                Text(model.errorMessage == nil ? "oMLX local" : "Needs attention")
+                Text(model.offline ? "Offline settings" : "oMLX local")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -206,7 +209,7 @@ private struct ModelRow: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(model.displayName), \(model.loaded ? "loaded" : "not loaded")")
+        .accessibilityLabel("\(model.displayName), \(model.loadKnown ? (model.loaded ? "loaded" : "not loaded") : "load status unavailable")")
     }
 }
 
@@ -225,7 +228,7 @@ private struct DetailHeader: View {
             }
             Spacer()
             Label(
-                model.loading ? "Loading" : model.loaded ? "Loaded" : "Idle",
+                model.loading ? "Loading" : model.loaded ? "Loaded" : model.loadKnown ? "Idle" : "Status unavailable",
                 systemImage: model.loaded ? "checkmark.circle.fill" : model.loading ? "arrow.triangle.2.circlepath" : "moon.zzz"
             )
             .foregroundStyle(model.loaded ? .green : model.loading ? .orange : .secondary)
@@ -250,9 +253,10 @@ private struct OverviewView: View {
             KeyValueGrid(items: [
                 ("Exact ID", selected.id),
                 ("Engine", selected.engine),
-                ("Format", selected.format),
-                ("Architecture", selected.architecture),
-                ("Path", selected.path),
+                ("Format", model.inspection?.format ?? selected.format),
+                ("Architecture", model.inspection?.architecture ?? selected.architecture),
+                ("Path", model.inspection?.path ?? selected.path),
+                ("Requested context", model.inspection?.requestedContext.map(String.init) ?? "Unavailable"),
             ])
             Divider()
             if let inspection = model.inspection {
@@ -265,7 +269,7 @@ private struct OverviewView: View {
                 KeyValueGrid(items: [
                     ("Checkpoint bytes", inspection.checkpointBytes.readableBytes),
                     ("Expert store", inspection.expertBytes?.readableBytes ?? "Unknown"),
-                    ("PLE table", inspection.pleBytes?.readableBytes ?? "Not applicable"),
+                    ("PLE table", inspection.pleBytes?.readableBytes ?? (inspection.ple.state == "unsupported" ? "Not applicable" : "Unavailable")),
                 ])
             } else {
                 ContentUnavailableView(
@@ -311,7 +315,7 @@ private struct MemoryView: View {
         VStack(alignment: .leading, spacing: 24) {
             SectionHeader(
                 title: "Routed expert residency",
-                subtitle: "Percent means resident, not offloaded"
+                subtitle: "Percentage of routed-expert bytes to keep resident"
             )
             Picker("Expert mode", selection: $model.expertMode) {
                 ForEach(["Inherit", "Percentage", "Fixed", "Auto", "All resident"], id: \.self) {
@@ -319,7 +323,7 @@ private struct MemoryView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .disabled(model.selectedModel?.isSplash != true)
+            .disabled(model.inspection?.moe.state != "supported" || model.busy)
 
             switch model.expertMode {
             case "Percentage":
@@ -356,11 +360,17 @@ private struct MemoryView: View {
                 ForEach(["Inherit", "Enabled", "Disabled"], id: \.self) { Text($0) }
             }
             .pickerStyle(.segmented)
-            .disabled(model.selectedModel?.isSplash != true)
+            .disabled(model.inspection?.ple.state != "supported" || model.busy)
 
             if let inspection = model.inspection {
                 Divider()
                 SectionHeader(title: "Resolved preview", subtitle: "Requested and effective values remain separate")
+                if let resident = inspection.policy.residentBytes, let streamed = inspection.policy.nonresidentBytes, resident + streamed > 0 {
+                    ProgressView(value: Double(resident), total: Double(resident + streamed))
+                        .accessibilityLabel("Estimated expert residency")
+                    Text("\(resident.readableBytes) resident · \(streamed.readableBytes) streamed")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 KeyValueGrid(items: [
                     ("Expert policy", "\(inspection.policy.expertEffective) from \(inspection.policy.expertSource)"),
                     ("Expert resident", inspection.policy.expertPercent.isEmpty ? "Managed by Splash" : "\(inspection.policy.expertPercent)%"),
@@ -381,9 +391,20 @@ private struct MemoryView: View {
                     Label("Preview resolution", systemImage: "play.slash")
                 }
                 .disabled(model.selectedModel?.isSplash != true || model.busy)
-                Text("Dry run reads headers and settings; it does not write state or load a model.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            }
+            Toggle("Use this model’s saved oMLX memory preferences", isOn: $model.inheritanceApproved)
+                .disabled(model.settingsFingerprint == nil || model.busy)
+            HStack {
+                Button("Save for next load") { Task { await model.save() } }
+                Button("Reset companion override") { Task { await model.save(reset: true) } }
+                Button("Apply & Reload…") { model.confirmReload = true }.disabled(model.offline)
+            }.disabled(model.settingsFingerprint == nil || model.busy)
+            if model.inheritanceApproved {
+                Text("Saved oMLX off settings can request full residency on the next load.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let feedback = model.feedback {
+                Text(feedback).font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -398,8 +419,8 @@ private struct RuntimeView: View {
                 title: "Runtime evidence",
                 subtitle: "Visible-window polling every 5 seconds; missing metrics stay unknown"
             )
-            if let status = model.statusObject["status"] {
-                JSONBlock(value: status)
+            if !model.runtimeObject.isEmpty {
+                JSONBlock(value: model.runtimeObject)
             } else {
                 ContentUnavailableView(
                     "Runtime status unavailable",
@@ -478,12 +499,14 @@ private struct IntegrationView: View {
                 } label: {
                     Label("Run doctor", systemImage: "stethoscope")
                 }
+                Button("Check upstream releases") { Task { await model.checkUpdates() } }.disabled(model.busy)
                 Button {
                     Task { await model.refreshModels() }
                 } label: {
                     Label("Refresh oMLX", systemImage: "arrow.clockwise")
                 }
             }
+            if !model.updateObject.isEmpty { JSONBlock(value: model.updateObject) }
             if !model.doctorObject.isEmpty {
                 JSONBlock(value: model.doctorObject)
             } else {

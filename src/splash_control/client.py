@@ -41,9 +41,12 @@ class OMLXEndpoint:
 
 class OMLXClient:
     def __init__(self, endpoint: OMLXEndpoint, timeout: float = 10.0):
+        parsed = urlsplit(endpoint.base_url)
+        if parsed.scheme not in {"http", "https"} or parsed.hostname not in _LOOPBACK_HOSTS or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+            raise ClientError("invalid loopback endpoint")
         self.endpoint = endpoint
         self.timeout = timeout
-        self.opener = urllib.request.build_opener(_NoRedirect())
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     @classmethod
     def from_settings(cls, path: str | Path, *, timeout: float = 10.0) -> "OMLXClient":
@@ -76,7 +79,8 @@ class OMLXClient:
         if not isinstance(api_key, str):
             api_key = ""
         scheme = "https" if tls_enabled else "http"
-        return cls(OMLXEndpoint(f"{scheme}://{host}:{port}", api_key), timeout)
+        authority = "[::1]" if host == "::1" else host
+        return cls(OMLXEndpoint(f"{scheme}://{authority}:{port}", api_key), timeout)
 
     def _request(self, method: str, path: str, *, mutation: bool = False) -> Any:
         headers = {"Accept": "application/json"}
@@ -121,6 +125,19 @@ class OMLXClient:
         if not isinstance(value, dict) or not isinstance(value.get("models"), list):
             raise ClientError("oMLX discovery response has an invalid schema")
         return value
+
+    def activity(self) -> dict:
+        document = self._request("GET", "/admin/api/activity")
+        activity = document.get("active_models") if isinstance(document, dict) else None
+        if not isinstance(activity, dict):
+            raise ClientError("oMLX activity response has an invalid schema")
+        return activity
+
+    def models_status(self) -> dict:
+        document = self._request("GET", "/v1/models/status")
+        if not isinstance(document, dict) or not isinstance(document.get("models"), list):
+            raise ClientError("oMLX model status has an invalid schema")
+        return document
 
     def load_model(self, model_id: str) -> Any:
         return self._request(

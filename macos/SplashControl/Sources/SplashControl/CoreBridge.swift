@@ -42,6 +42,10 @@ struct CoreBridge: Sendable {
         if let value = environment["SPLASH_CONTROL_CLI"], !value.isEmpty {
             return CoreBridge(executableURL: URL(fileURLWithPath: value))
         }
+        if let bundled = Bundle.main.url(forResource: "omlx-splash", withExtension: nil),
+           FileManager.default.isExecutableFile(atPath: bundled.path) {
+            return CoreBridge(executableURL: bundled)
+        }
         let home = FileManager.default.homeDirectoryForCurrentUser
         let installed = home
             .appendingPathComponent(".omlx/splash-control/bin/omlx-splash")
@@ -59,38 +63,67 @@ struct CoreBridge: Sendable {
         return object
     }
 
+    static func shellWord(_ word: String) -> String {
+        "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     func commandText(_ command: CoreCommand) -> String {
-        ([executableURL.path] + command.arguments)
-            .map { argument in
-                argument.contains(" ") ? "'\(argument)'" : argument
-            }
-            .joined(separator: " ")
+        ([executableURL.path] + command.arguments).map(Self.shellWord).joined(separator: " ")
     }
 
     private func execute(_ arguments: [String]) async throws -> Data {
-        let executableURL = self.executableURL
-        return try await Task.detached(priority: .userInitiated) {
-            guard FileManager.default.isExecutableFile(atPath: executableURL.path) else {
-                throw BridgeError.executableUnavailable
+        let child = ChildProcess()
+        return try await withTaskCancellationHandler {
+            let data = try await withCheckedThrowingContinuation { (result: CheckedContinuation<Data, Error>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        guard FileManager.default.isExecutableFile(atPath: executableURL.path) else {
+                            throw BridgeError.executableUnavailable
+                        }
+                        let process = Process()
+                        let output = Pipe()
+                        process.executableURL = executableURL
+                        process.arguments = arguments
+                        process.standardOutput = output
+                        process.standardError = output
+                        process.standardInput = FileHandle.nullDevice
+                        try child.start(process)
+                        let data = output.fileHandleForReading.readDataToEndOfFile()
+                        process.waitUntilExit()
+                        if process.terminationStatus != 0 {
+                            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                            let message = object?["message"] as? String ?? String(decoding: data.prefix(2048), as: UTF8.self)
+                            throw BridgeError.commandFailed(process.terminationStatus, message.isEmpty ? "Command failed." : message)
+                        }
+                        result.resume(returning: data)
+                    } catch { result.resume(throwing: error) }
+                }
             }
-            let process = Process()
-            let stdout = Pipe()
-            let stderr = Pipe()
-            process.executableURL = executableURL
-            process.arguments = arguments
-            process.standardOutput = stdout
-            process.standardError = stderr
-            process.standardInput = FileHandle.nullDevice
-            try process.run()
-            let output = stdout.fileHandleForReading.readDataToEndOfFile()
-            let error = stderr.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            guard process.terminationStatus == 0 else {
-                let message = String(data: error, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                throw BridgeError.commandFailed(process.terminationStatus, message ?? "Command failed.")
-            }
-            return output
-        }.value
+            try Task.checkCancellation()
+            return data
+        } onCancel: { child.cancel() }
+    }
+
+}
+
+private final class ChildProcess: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var cancelled = false
+
+    func start(_ task: Process) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !cancelled else { throw CancellationError() }
+        try task.run()
+        process = task
+    }
+
+    func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        cancelled = true
+        if let process, process.isRunning { process.terminate() }
     }
 }
 

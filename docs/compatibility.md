@@ -4,7 +4,7 @@ Last updated: 2026-12-12
 
 | oMLX | Splash | Platform | oMLX launch contract | Splash flags | Admin lifecycle | Resolver | Launcher | CLI/help | SwiftUI | Live runtime | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `0.8.6rc1` / `9f86abb` | `1.8.0` / `9075511` | macOS `27.2.1`, M5 Pro 48 GB | Discovered in installed source | Discovered from docs and executable help | Read-only discovery verified live; load not run | 66-test suite pass | Implemented, fake-binary tested; not activated | Implemented + generated docs; dispatcher tested with fake CLI | Builds; 3 Swift tests pass; not packaged/installed | Not run (approval-gated) | partial |
+| `0.8.6rc1` / `9f86abb` | `1.8.0` / `9075511` | macOS `27.2.1`, M5 Pro 48 GB | Discovered in installed source | Discovered from docs and executable help | Installed routes and auth verified from source | Read-only metadata and isolated suite | Staged checkpoint and restart fixtures | Generated docs and direct official help comparison | Arm64 bundle, four tests, offline fixture UI | Pending Gate F | partial |
 | Unknown | Unknown | Any | Must re-fingerprint | Must re-check | Must re-check | N/A | No injection | Canonical help only | Read-only | Not run | untested |
 
 ## Capability Matrix
@@ -12,10 +12,10 @@ Last updated: 2026-12-12
 | Capability | Version evidence | Current implementation |
 | --- | --- | --- |
 | oMLX Splash child staging and loopback lifecycle | oMLX `v0.8.6rc1` | Verified source contract |
-| PLE `auto`/`off`/fixed | Splash `1.8.0` | Resolver + launcher implemented; live runtime not run |
-| Routed expert `auto`/`off`/fixed | Splash `1.8.0` | Resolver + launcher implemented; live runtime not run |
-| Runtime PLE counters | Splash `1.8.0` `/status` | Surfaced read-only via status JSON; not yet interpreted |
-| Runtime expert store/counter evidence | Splash `1.8.0` `/status` | Surfaced read-only via status JSON; not yet interpreted |
+| PLE `auto`/`off`/fixed | Splash `1.8.0` | Resolver preview and streaming launcher fixtures; full-residency fit is pending |
+| Routed expert `auto`/`off`/fixed | Splash `1.8.0` | Resolver preview and streaming launcher fixtures; full-residency fit is pending |
+| Runtime PLE counters | Splash `1.8.0` `/status` | Pending verified access to child runtime counters |
+| Runtime expert store/counter evidence | Splash `1.8.0` `/status` | Pending verified access to child runtime counters |
 | oMLX forwards expert/PLE flags | oMLX `v0.8.6rc1` | No |
 | Qwen4 PLE architecture/table | Bounded live safetensors headers | `12,800,286,722` bytes verified in local checkpoint |
 | Qwen4 MoE expert bytes | Bounded live safetensors headers | `18,119,393,280` bytes verified in local checkpoint |

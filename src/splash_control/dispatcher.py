@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from .contracts import verified_commands
 from .cli import (
     COMMANDS,
     build_command_parser,
@@ -42,6 +43,7 @@ def _root_help(official: Path, arguments: Sequence[str]) -> int:
                 [str(official), *arguments],
                 check=False,
                 env=os.environ,
+                timeout=15,
                 stdin=sys.stdin,
                 stdout=sys.stdout,
                 stderr=sys.stderr,
@@ -51,19 +53,25 @@ def _root_help(official: Path, arguments: Sequence[str]) -> int:
                 [str(official), *arguments],
                 check=False,
                 env=os.environ,
+                timeout=15,
                 capture_output=True,
                 text=True,
             )
             sys.stdout.write(completed.stdout)
             sys.stderr.write(completed.stderr)
-    except FileNotFoundError:
+    except subprocess.TimeoutExpired:
+        print("official oMLX help timed out", file=sys.stderr)
+        return 124
+    except OSError:
         print(f"oMLX official CLI is unavailable: {official}", file=sys.stderr)
         return 127
     if completed.returncode != 0:
         return _exit_code(completed.returncode)
     try:
         print()
-        print("\n".join(extension_help_lines("omlx")))
+        owned = verified_commands(official)
+        unavailable = frozenset(_ALIASES) if owned is None else owned
+        print("\n".join(extension_help_lines("omlx", unavailable)), flush=True)
     except BrokenPipeError:
         try:
             sys.stdout.close()
@@ -76,9 +84,16 @@ def _root_help(official: Path, arguments: Sequence[str]) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     official = official_cli_path()
+    if not official.is_absolute():
+        print("official oMLX CLI path must be absolute", file=sys.stderr)
+        return 126
+    entrypoint = Path(os.environ.get("SPLASH_CONTROL_ENTRYPOINT", sys.argv[0]))
+    if official.is_file() and entrypoint.is_file() and official.samefile(entrypoint):
+        print("official CLI resolves to the dispatcher", file=sys.stderr)
+        return 126
     if arguments in (["--help"], ["-h"]):
         return _root_help(official, arguments)
-    if arguments and arguments[0] in _ALIASES:
+    if arguments and arguments[0] in _ALIASES and (owned := verified_commands(official)) is not None and arguments[0] not in owned:
         alias = arguments[0]
         remainder = arguments[1:]
         if remainder in (["--help"], ["-h"]):
@@ -88,7 +103,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             except SystemExit as exc:
                 return int(exc.code or 0)
         return cli_main([_ALIASES[alias], *remainder])
-    os.execve(str(official), [str(official), *arguments], os.environ.copy())
+    try:
+        os.execve(str(official), [str(official), *arguments], os.environ.copy())
+    except FileNotFoundError:
+        print("official oMLX executable is missing", file=sys.stderr)
+    except PermissionError:
+        print("official oMLX executable is not executable", file=sys.stderr)
+        return 126
     return 127
 
 

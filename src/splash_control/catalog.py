@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+PUBLIC_SETTINGS = ("external_engine", "active_profile_name", "max_context_window", "qwen4_ple_ssd_offload",
+                   "moe_expert_offload_enabled", "moe_expert_offload_resident_fraction")
+
 MAX_SETTINGS_BYTES = 8 * 1024 * 1024
 
 
@@ -36,7 +39,7 @@ class ModelCatalogEntry:
             "config_model_type": self.config_model_type,
             "loaded": self.loaded,
             "is_loading": self.is_loading,
-            "settings": dict(self.settings),
+            "settings": {key: self.settings[key] for key in PUBLIC_SETTINGS if key in self.settings},
             "settings_source": self.settings_source,
             "active_profile_name": self.active_profile_name,
         }
@@ -66,7 +69,10 @@ def load_model_settings(path: str | Path) -> dict[str, Any]:
 
 
 def load_model_profiles(path: str | Path) -> dict[str, Any]:
-    document = _read_json_object(Path(path).expanduser())
+    file = Path(path).expanduser()
+    if not file.exists():
+        return {"profiles": {}}
+    document = _read_json_object(file)
     if not isinstance(document.get("profiles"), dict):
         raise CatalogError("model_profiles.json must contain a profiles object")
     return document
@@ -100,8 +106,8 @@ def resolve_file_settings(
     profile = model_profiles[active_name]
     if not isinstance(profile, Mapping) or not isinstance(profile.get("settings"), Mapping):
         raise CatalogError(f"active profile {active_name!r} is malformed")
-    effective.update(profile["settings"])
-    effective["active_profile_name"] = active_name
+    # Pinned oMLX applies and sanitizes the overlay before persisting the model settings.
+    # The profile record can change independently, so replaying it changes live policy.
     return effective, "omlx_profile", active_name
 
 

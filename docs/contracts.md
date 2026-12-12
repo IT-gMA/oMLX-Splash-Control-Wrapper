@@ -24,8 +24,9 @@ Splash Control never starts Splash as a competing server. Live `splash-serve` re
 - Status: `GET /api/status`
 - Model status: `GET /v1/models/status`
 - Admin discovery: `GET /admin/api/models`
+- Admin activity: `GET /admin/api/activity`, with totals nested under `active_models`
 - Admin load: `POST /admin/api/models/{model_id}/load`, main bearer API key accepted for loopback CLI use
-- Admin unload: `POST /admin/api/models/{model_id}/unload`, installed source currently requires the admin session dependency
+- Admin unload: `POST /admin/api/models/{model_id}/unload`, the installed admin dependency accepts a session cookie or the main bearer key
 - Profiles: `GET/POST /admin/api/models/{id}/profiles`, apply via `POST /admin/api/models/{id}/profiles/{name}/apply`
 
 Load returns only when oMLX's `get_engine` completes. If the model is already loaded and not pending unload, oMLX returns a matching no-op response. Unload may return HTTP 202 while active requests are aborted and unload completes asynchronously.
@@ -80,7 +81,7 @@ Each PLE and MoE result is one of `supported`, `unsupported`, or `unknown`. Unkn
 Field-specific precedence:
 
 1. Protected upstream argv and engine constraints
-2. Explicit CLI/GUI session override
+2. Explicit CLI/GUI dry-run override
 3. Saved companion model override
 4. Effective oMLX per-model settings
 5. Existing global Splash arguments
@@ -103,7 +104,7 @@ The companion must surface stale or unavailable metrics as unknown, not zero.
 ## Metadata and Catalog Contract
 
 - oMLX discovery rows supply exact `id`, absolute `model_path`, effective `settings`, load state, and model format/type. Live discovery data is preferred over local file fallback.
-- Offline settings use schema-v3 `~/.omlx/model_settings.json`; an active profile overlays only its stored `settings` onto the exact model record. Ambiguous or missing active profiles fail rather than fall back.
+- Offline settings use schema-v3 `~/.omlx/model_settings.json`; oMLX stores the applied profile values directly in the model record. The companion checks the active profile reference and uses the already-applied values. Exposed request-time profile models need independent validation.
 - The companion reproduces oMLX's staged SHA-1 identity exactly and accepts an optional documented split variant after `:` only when the base staged ID matches.
 - Safetensors headers are bounded to 64 MiB per shard. Tensor descriptor offsets must fit the physical data section and duplicate names are rejected.
 - GGUF accepts only v2/v3 headers within the same bounded limit. Tensor type IDs and block sizes come from verified ggml geometry; unknown quant types are retained as unknown with zero counted bytes. Store capability is `unknown` when any matching store tensor uses an unverified type.
@@ -112,7 +113,7 @@ The companion must surface stale or unavailable metrics as unknown, not zero.
 
 ## Current Unsupported/Blocked Contracts
 
-- Native GUI has not been built or tested.
+- Native GUI builds as a local arm64 app with an ad hoc signature.
 - Live wrapper activation has not been approved.
-- Temporary per-load state correlation has not been verified against a real wrapper invocation.
+- Transient per-load correlation is unavailable. Saved policies bind the exact checkpoint across restarts.
 - oMLX's context planner limitation from issue #6308 remains unresolved upstream; Splash Control must not promise recovery of a cap oMLX removed.
