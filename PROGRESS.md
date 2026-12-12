@@ -22,6 +22,9 @@ are integrated into the canonical repository under
   install checks. Native Finder/Dock/Cmd-Tab inspection remains blocked by the
   host Computer Use platform permission; see the
   [app icon report](reports/native-ui/2026-12-12-app-icon.md).
+- A shared 70% expert + PLE-on request is fixture-tested for Qwen4, Inkling and
+  dense Qwen3.8 at 32,768 tokens; unsupported fields become inert rather than
+  blocking save or load. Live 32K residency remains untested.
 
 See [independent verification](reports/verification/2026-12-12-audit.md) for the
 test matrix, findings, and remaining limits. The production setup still points

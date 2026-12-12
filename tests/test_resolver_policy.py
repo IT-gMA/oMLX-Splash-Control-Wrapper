@@ -1,5 +1,6 @@
 import json
 import unittest
+from dataclasses import replace
 
 from splash_control.metadata import Capability, CheckpointMetadata
 from splash_control.resolver import ResolutionError, resolve_policy
@@ -121,6 +122,49 @@ class ResolverPolicyTests(unittest.TestCase):
         self.assertEqual(resolved.argument_additions, ())
         self.assertIn("ple_not_applicable", resolved.reason_codes)
         self.assertIn("expert_not_applicable", resolved.reason_codes)
+
+    def test_same_70_percent_and_ple_request_ignores_unsupported_features(self):
+        inkling = replace(
+            metadata(ple="unsupported"),
+            model_id="Inkling-2-Mini-oQ4e-mtp",
+            architecture="inkling2_loop_text",
+            routed_expert_bytes=13_759_434_752,
+        )
+        dense = replace(
+            metadata(moe="unsupported", ple="unsupported"),
+            model_id="Qwen3.8-27B-oQ3e-mtp",
+            architecture="qwen3_5",
+        )
+        cases = (
+            (
+                "Qwen4-35B-A3B-oQ4e-mtp",
+                metadata(),
+                ("--expert-memory", "12683575296", "--ple-memory", "auto"),
+            ),
+            (
+                "Inkling-2-Mini-oQ4e-mtp",
+                inkling,
+                ("--expert-memory", "9631604326"),
+            ),
+            (
+                "Qwen3.8-27B-oQ3e-mtp",
+                dense,
+                (),
+            ),
+        )
+
+        for model, checkpoint, expected in cases:
+            with self.subTest(model=model):
+                resolved = resolve_policy(
+                    model_id=model,
+                    metadata=replace(checkpoint, model_id=model),
+                    model_settings={
+                        "external_engine": "splash",
+                        "max_context_window": 32_768,
+                    },
+                    overrides={"expert_memory": "70%", "ple": "on"},
+                )
+                self.assertEqual(resolved.argument_additions, expected)
 
     def test_explicit_unknown_capability_fails_closed(self):
         unknown_metadata = metadata(moe="unknown", ple="unknown")

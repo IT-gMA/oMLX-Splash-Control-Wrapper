@@ -109,8 +109,6 @@ def checked_load(context, model, overrides, timeout, *, reload=False):
         if selected.get("checkpoint_fingerprint") != result.metadata.fingerprint:
             raise ValueError("inspect and save the policy for this exact checkpoint before loading")
         if overrides:
-            if "expert_memory" in overrides and result.metadata.moe.state != "supported":
-                raise ValueError("expert override is unsupported for this checkpoint")
             requested = resolve_policy(model_id=model, metadata=result.metadata, model_settings=result.entry.settings,
                                        companion_config=loaded.document, overrides=overrides)
             if requested.argument_additions != result.policy.argument_additions:
@@ -180,9 +178,9 @@ def save_preferences(context, model, expert, ple, inherit, fingerprint, reset):
         result = inspect_model(model, home=context.omlx_home, client=context.client(), companion_config=loaded.document)
         if result.entry.settings.get("external_engine") != "splash":
             raise ValueError("only Splash models have companion preferences")
-        if expert != "inherit" and result.metadata.moe.state != "supported":
+        if expert != "inherit" and result.metadata.moe.state == "unknown":
             raise ValueError("expert policy is unavailable for this checkpoint")
-        if ple != "inherit" and result.metadata.ple.state != "supported":
+        if ple != "inherit" and result.metadata.ple.state == "unknown":
             raise ValueError("PLE policy is unavailable for this checkpoint")
         proposed["checkpoint_fingerprint"] = result.metadata.fingerprint
     updated = save_config(context.config_path, loaded.document, expected_fingerprint=fingerprint)

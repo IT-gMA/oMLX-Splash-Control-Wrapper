@@ -11,6 +11,7 @@
 - Added native SwiftUI companion (`macos/SplashControl`) consuming CLI JSON via argv arrays; builds as a local signed arm64 app and passes four Swift tests.
 - Added the approved Splash Control macOS application icon, registered through the custom SwiftPM bundle before signing and preserved by installation rehearsal.
 - Added explicit `--system-app` installation support for `/Applications/Splash Control.app`, with manifest-bound uninstall scope.
+- Confirmed unsupported expert/PLE capabilities now keep shared explicit policies as inert, fingerprint-bound preferences instead of rejecting save or load.
 - Rehearsed installation and rollback of the copied Python payload, app bundle and dispatcher under a temporary home with spaces in its path.
 - Added generated CLI reference (`docs/cli.md` via `splash_control.docs --check`) and the full offline documentation set.
 - Hardened live discovery: cache-only/stale discovery rows no longer fail the whole catalog; unsupported capabilities report `not_applicable` instead of migration warnings.

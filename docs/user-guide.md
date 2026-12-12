@@ -64,6 +64,13 @@ Expert and PLE policies are independent. If a future oMLX forwards either
 flag itself, the upstream value wins for that field and the companion never
 duplicates it.
 
+Confirmed unsupported fields are intentionally inert. The same saved policy
+can request 70% expert residency plus PLE SSD offload for several Splash
+models: a non-PLE MoE model keeps the expert flag and omits PLE, while a
+dense model omits both. Saving and loading those checkpoint-bound preferences
+records `expert_not_applicable` / `ple_not_applicable` warnings instead of
+failing. Unknown capability remains fail-closed.
+
 ## Precedence
 
 Protected upstream arguments → explicit dry-run override (CLI/GUI) → saved

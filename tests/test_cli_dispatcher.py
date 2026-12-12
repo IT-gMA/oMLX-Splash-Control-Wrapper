@@ -148,6 +148,75 @@ class CLILiveServeTests(unittest.TestCase):
                 operations.checked_load(context, "Exact Model", {}, 5)
             client.return_value.load_model.assert_not_called()
 
+    def test_live_load_ignores_same_explicit_policy_for_unsupported_features(self):
+        from splash_control import operations
+        context = cli.CLIContext()
+        context.companion_home = self.control
+        context.config_path = self.control / "config.json"
+        context.omlx_home = self.omlx
+        context.state_root = self.control / "runtime"
+        loaded = context.config(required=True)
+        loaded.document["models"]["Exact Model"] = {
+            "checkpoint_fingerprint": "a" * 64,
+        }
+        save_config(context.config_path, loaded.document)
+        result = self.result()
+        result.metadata.fingerprint = "a" * 64
+        result.entry.loaded = True
+        result.metadata.moe = SimpleNamespace(state="unsupported")
+        result.metadata.ple = SimpleNamespace(state="unsupported")
+        result.policy = SimpleNamespace(
+            argument_additions=(),
+            reason_codes=("expert_not_applicable", "ple_not_applicable"),
+            expert=SimpleNamespace(effective="not_applicable", memory_fit="managed", arguments=()),
+            ple=SimpleNamespace(effective="not_applicable", memory_fit="managed", arguments=()),
+            to_dict=lambda: {"state": "not_applicable"},
+        )
+        requested = SimpleNamespace(argument_additions=())
+        with patch("splash_control.operations.verify_engine"), patch(
+            "splash_control.operations.inspect_model", return_value=result
+        ), patch("splash_control.operations.resolve_policy", return_value=requested), patch.object(
+            context, "client"
+        ):
+            answer = operations.checked_load(
+                context,
+                "Exact Model",
+                {"expert_memory": "70%", "ple": "on"},
+                5,
+            )
+
+        self.assertEqual(answer["state"], "already_loaded")
+
+    def test_save_policy_accepts_unsupported_flags_when_capability_is_confirmed(self):
+        from splash_control import operations
+        context = cli.CLIContext()
+        context.companion_home = self.control
+        context.config_path = self.control / "config.json"
+        context.omlx_home = self.omlx
+        loaded = context.config(required=True)
+        result = self.result()
+        result.metadata.fingerprint = "a" * 64
+        result.metadata.moe = SimpleNamespace(state="unsupported")
+        result.metadata.ple = SimpleNamespace(state="unsupported")
+        with patch("splash_control.operations.inspect_model", return_value=result), patch.object(
+            context, "client"
+        ):
+            answer = operations.save_preferences(
+                context,
+                "Exact Model",
+                "70%",
+                "on",
+                False,
+                loaded.fingerprint,
+                False,
+            )
+
+        saved = context.config(required=True).document["models"]["Exact Model"]
+        self.assertEqual(answer["state"], "saved_for_next_load")
+        self.assertEqual(saved["expert_memory"], "70%")
+        self.assertEqual(saved["ple"], "on")
+        self.assertEqual(saved["checkpoint_fingerprint"], "a" * 64)
+
     def test_managed_reload_checks_context_and_fresh_launch_evidence(self):
         from splash_control import operations
         state = {"loaded": True, "posts": []}
