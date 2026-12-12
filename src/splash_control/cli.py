@@ -175,6 +175,11 @@ def _configure_command(parser: argparse.ArgumentParser, name: str) -> None:
         )
         parser.add_argument("--reload", action="store_true", help="Explicitly unload an idle model before applying its saved policy.")
         parser.add_argument(
+            "--auto-activate",
+            action="store_true",
+            help="Back up settings, activate the wrapper, restart idle oMLX, and roll back on load failure.",
+        )
+        parser.add_argument(
             "--timeout",
             type=float,
             default=300.0,
@@ -182,6 +187,9 @@ def _configure_command(parser: argparse.ArgumentParser, name: str) -> None:
         )
     elif name in {"inspect", "unload"}:
         _add_model(parser)
+        if name == "unload":
+            parser.add_argument("--stop-active", action="store_true",
+                                help="Allow oMLX to stop this model’s active requests before unloading it.")
     elif name == "status":
         parser.add_argument("--model", help="Optional exact model ID.")
     elif name == "update":
@@ -337,8 +345,31 @@ def _require_live_wrapper(context: CLIContext) -> None:
 def _serve_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
     if namespace.dry_run:
         return _inspect_command(namespace, context)
-    _require_live_wrapper(context)
-    return operations.checked_load(context, namespace.model, _overrides(namespace), namespace.timeout, reload=namespace.reload), "ok"
+    activation: dict[str, Any] | None = None
+    if namespace.auto_activate:
+        activation = operations.activate_for_load(
+            context,
+            namespace.model,
+            namespace.timeout,
+        )
+    else:
+        _require_live_wrapper(context)
+    try:
+        result = operations.checked_load(
+            context, namespace.model, _overrides(namespace), namespace.timeout, reload=namespace.reload
+        )
+    except (ValueError, RuntimeError, OSError) as exc:
+        if activation is not None and activation.get("changed"):
+            try:
+                operations.rollback_activation(context, activation, namespace.timeout)
+            except (ValueError, RuntimeError, OSError) as rollback_error:
+                raise CLIError("rollback_required",
+                               f"{exc} The wrapper remains registered. Automatic rollback: {rollback_error}",
+                               EXIT_STATE) from exc
+        raise
+    if activation is not None:
+        result["activation"] = activation
+    return result, "ok"
 
 
 def _status_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
@@ -357,9 +388,6 @@ def _status_command(namespace: argparse.Namespace, context: CLIContext) -> tuple
             document["model"] = matches[0]
             document["last_launch"] = operations.receipt(context, namespace.model)
             try:
-                status = client.models_status()
-                runtime = next((row for row in status["models"] if row.get("id") == namespace.model), {})
-                document["advertised_context"] = runtime.get("max_context_window")
                 activity = client.activity()
                 document["memory_pressure"] = operations.public_pressure(activity.get("memory_pressure"))
                 active = next((row for row in activity.get("models", []) if row.get("id") == namespace.model), {})
@@ -372,7 +400,7 @@ def _status_command(namespace: argparse.Namespace, context: CLIContext) -> tuple
 
 
 def _unload_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
-    return operations.checked_unload(context, namespace.model), "ok"
+    return operations.checked_unload(context, namespace.model, stop_active=namespace.stop_active), "ok"
 
 
 def _doctor_command(_: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
@@ -429,8 +457,15 @@ def _dispatch(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, 
         return operations.catalog(context), "ok"
     if namespace.command == "policy":
         if namespace.save or namespace.reset:
-            result = operations.save_preferences(context, namespace.model, namespace.expert_memory, namespace.ple,
-                                                 namespace.approve_inheritance, namespace.expected_fingerprint, namespace.reset)
+            result = operations.save_preferences(
+                context,
+                namespace.model,
+                namespace.expert_memory,
+                namespace.ple,
+                namespace.approve_inheritance,
+                namespace.expected_fingerprint,
+                namespace.reset,
+            )
         else:
             loaded = context.config()
             result = {"model_id": namespace.model, "fingerprint": loaded.fingerprint if loaded else None,
@@ -471,6 +506,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             _emit(value, as_json=getattr(namespace, "json", False))
         return EXIT_OK
+    except operations.LoadBlockedError as exc:
+        if getattr(namespace, "json", False):
+            _emit({"schema_version": 1, "state": "error", "code": "other_models_present",
+                   "message": str(exc), "models": exc.models}, as_json=True)
+        else:
+            print(f"Splash Control: {exc}", file=sys.stderr)
+        return EXIT_STATE
     except CLIError as exc:
         envelope = {"schema_version": 1, "state": "error", "code": exc.code, "message": str(exc)}
         if getattr(namespace, "json", False):

@@ -169,6 +169,44 @@ class TransportTests(unittest.TestCase):
             build_opener(RedirectFixture(), _NoRedirect()).open("http://127.0.0.1:8000/admin/api/models")
         self.assertEqual(error.exception.code, 302)
 
+    def test_http_error_preserves_oMLX_detail_without_credentials(self):
+        from urllib.error import HTTPError
+
+        client = OMLXClient(
+            OMLXEndpoint("http://127.0.0.1:8000", "fixture-token")
+        )
+        payload = BytesIO(
+            b'{"detail":"Model is unavailable after a previous load failure"}'
+        )
+        error = HTTPError(
+            "http://127.0.0.1:8000/admin/api/models/Exact/load",
+            409,
+            "Conflict",
+            Message(),
+            payload,
+        )
+        with patch.object(client.opener, "open", side_effect=error):
+            with self.assertRaises(ClientError) as caught:
+                client.load_model("Exact")
+
+        self.assertEqual(caught.exception.status, 409)
+        self.assertIn("previous load failure", caught.exception.detail)
+        self.assertNotIn("fixture-token", str(caught.exception))
+
+    def test_reload_models_uses_admin_route_with_mutation_body(self):
+        client = OMLXClient(
+            OMLXEndpoint("http://127.0.0.1:8000", "fixture-token")
+        )
+        response = BytesIO(b'{"status":"ok"}')
+        response.status = 200
+        with patch.object(client.opener, "open", return_value=response) as transport:
+            client.reload_models()
+
+        request = transport.call_args.args[0]
+        self.assertTrue(request.full_url.endswith("/admin/api/reload"))
+        self.assertEqual(request.method, "POST")
+        self.assertEqual(request.data, b"{}")
+
     def test_activity_uses_nested_pinned_schema(self):
         client = OMLXClient(OMLXEndpoint("http://127.0.0.1:8000", ""))
         with patch.object(client, "_request", return_value={"active_models": {"total_active_requests": 0}}):
@@ -261,6 +299,7 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(result.catalog_source, "omlx_discovery")
             self.assertEqual(result.entry.settings_source, "omlx_profile")
             self.assertEqual(result.entry.settings["max_context_window"], 8192)
+            self.assertNotIn("max_context_window", result.entry.to_dict()["settings"])
             self.assertEqual(result.metadata.moe.state, "unsupported")
 
     def test_offline_exact_model_fallback_has_no_live_requirement(self):

@@ -78,3 +78,13 @@ For an isolated install and rollback rehearsal, run
 The installer records the previous launcher and refuses to uninstall while oMLX
 settings still reference its installed wrapper. It verifies the application
 identity before removing an installed companion app.
+
+## Explicit wrapper registration from the CLI
+
+The native Load action and `omlx-splash serve --model MODEL_ID
+--auto-activate` verify the model and current oMLX activity before changing
+`integrations.splash_path`. They back up global settings under the companion
+directory and use the official lifecycle CLI. This does not edit
+`model_settings.json`. Rollback restores only the previous launcher field if
+oMLX is idle. A successful load leaves the wrapper registered; a failed load
+restores the previous launcher path.

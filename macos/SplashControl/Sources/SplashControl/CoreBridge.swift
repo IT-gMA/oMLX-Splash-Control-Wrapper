@@ -24,9 +24,20 @@ struct CoreCommand: Equatable, Sendable {
         return CoreCommand(arguments: arguments)
     }
 
-    static func load(model: String, expert: String?, ple: String?) -> CoreCommand {
-        let dry = dryRun(model: model, expert: expert, ple: ple)
-        return CoreCommand(arguments: dry.arguments.filter { $0 != "--dry-run" })
+    static func load(model: String, reload: Bool = false) -> CoreCommand {
+        var arguments = [
+            "serve",
+            "--model",
+            model,
+            "--auto-activate",
+            "--json",
+        ]
+        if reload { arguments.append("--reload") }
+        return CoreCommand(arguments: arguments)
+    }
+
+    static func unload(model: String) -> CoreCommand {
+        CoreCommand(arguments: ["unload", "--model", model, "--stop-active", "--json"])
     }
 
     static func doctor() -> CoreCommand {
@@ -93,6 +104,10 @@ struct CoreBridge: Sendable {
                         if process.terminationStatus != 0 {
                             let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
                             let message = object?["message"] as? String ?? String(decoding: data.prefix(2048), as: UTF8.self)
+                            if object?["code"] as? String == "other_models_present" {
+                                let rows = object?["models"] as? [Any] ?? []
+                                throw BridgeError.loadBlocked(message, rows.compactMap(ModelSummary.parse))
+                            }
                             throw BridgeError.commandFailed(process.terminationStatus, message.isEmpty ? "Command failed." : message)
                         }
                         result.resume(returning: data)
@@ -131,6 +146,7 @@ enum BridgeError: Error, LocalizedError {
     case executableUnavailable
     case invalidJSON
     case commandFailed(Int32, String)
+    case loadBlocked(String, [ModelSummary])
 
     var errorDescription: String? {
         switch self {
@@ -138,7 +154,7 @@ enum BridgeError: Error, LocalizedError {
             return "The installed omlx-splash CLI is unavailable."
         case .invalidJSON:
             return "The Splash Control CLI returned invalid JSON."
-        case let .commandFailed(_, message):
+        case let .commandFailed(_, message), let .loadBlocked(message, _):
             return message
         }
     }

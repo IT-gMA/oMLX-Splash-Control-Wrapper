@@ -9,15 +9,17 @@ final class DashboardModel: ObservableObject {
     @Published var statusObject: [String: Any] = [:]
     @Published var doctorObject: [String: Any] = [:]
     @Published var errorMessage: String?
-    @Published var busy = false
+    @Published private var operationsInProgress = 0
+    var busy: Bool { operationsInProgress > 0 }
     @Published var searchText = ""
     @Published var expertMode = "Inherit"
     @Published var expertPercent = 70.0
     @Published var fixedMemory = "12G"
     @Published var pleMode = "Inherit"
     @Published var activeTab = "Overview"
-    @Published var confirmLoad = false
-    @Published var confirmReload = false
+    @Published var confirmation: ModelAction?
+    @Published var blockingModels: [ModelSummary] = []
+    @Published private(set) var pendingUnloads: Set<String> = []
     @Published var offline = true
     @Published var inheritanceApproved = false
     @Published var settingsFingerprint: String?
@@ -85,6 +87,18 @@ final class DashboardModel: ObservableObject {
             let rows = object["models"] as? [Any] ?? []
             self.models = rows.compactMap(ModelSummary.parse)
             self.statusObject = object
+            if !self.offline {
+                self.pendingUnloads.subtract(self.models.filter { $0.loadKnown && !$0.loaded }.map(\.id))
+                let blockedIDs = Set(self.blockingModels.map(\.id))
+                self.blockingModels = self.models.filter { blockedIDs.contains($0.id) && ($0.loaded || $0.loading) }
+            }
+            if let selected = self.selectedModel,
+               selected.loadKnown,
+               !selected.loaded,
+               let feedback = self.feedback,
+               feedback.contains("is loaded in oMLX") {
+                self.feedback = "\(selected.displayName) is idle; oMLX released it."
+            }
             if self.selectedID == nil || !self.models.contains(where: { $0.id == self.selectedID }) {
                 self.selectedID = self.models.first?.id
             }
@@ -132,19 +146,51 @@ final class DashboardModel: ObservableObject {
         }
     }
 
-    func loadSelected() async {
-        guard let model = selectedModel, model.isSplash, !offline else { return }
+    func presentKnownBlockers(for target: ModelSummary) -> Bool {
+        guard !offline else { return false }
+        blockingModels = models.filter { $0.id != target.id && !$0.isVirtual && ($0.loaded || $0.loading) }
+        return !blockingModels.isEmpty
+    }
+
+    func load(_ target: ModelSummary) async {
+        guard target.isSplash, !offline, !busy else { return }
+        blockingModels = []
         await perform { bridge in
-            let reply = try await bridge.run(.load(model: model.id, expert: nil, ple: nil))
+            let reply = try await bridge.run(.load(model: target.id))
             self.statusObject["last_load"] = reply
-            self.feedback = "oMLX accepted the load. Check Runtime for status."
+            self.feedback = reply["state"] as? String == "already_loaded"
+                ? "\(target.displayName) is already loaded."
+                : "\(target.displayName) is loaded in oMLX."
         }
-        await refreshModels()
+        if errorMessage == nil { await refreshModels() }
+    }
+
+    func unload(_ target: ModelSummary) async {
+        guard !target.isVirtual, !offline, !busy, !pendingUnloads.contains(target.id) else { return }
+        await perform { bridge in
+            let reply = try await bridge.run(.unload(model: target.id))
+            if reply["state"] as? String == "unload_requested" {
+                self.pendingUnloads.insert(target.id)
+                self.feedback = "oMLX is finishing the unload for \(target.displayName). Refresh to check its status."
+            } else {
+                self.feedback = "\(target.displayName) is unloaded."
+            }
+        }
+        if errorMessage == nil { await refreshModels() }
     }
 
     func save(reset: Bool = false, reload: Bool = false) async {
-        guard let model = selectedModel, model.isSplash, let stamp = settingsFingerprint else { return }
-        var args = ["policy", "--model", model.id, "--expected-fingerprint", stamp, "--json", reset ? "--reset" : "--save"]
+        guard let model = selectedModel, model.isSplash, let stamp = settingsFingerprint, !busy else { return }
+        if reload, presentKnownBlockers(for: model) { return }
+        var args = [
+            "policy",
+            "--model",
+            model.id,
+            "--expected-fingerprint",
+            stamp,
+            "--json",
+            reset ? "--reset" : "--save",
+        ]
         if let expert = expertArgument { args += ["--moe-ssd-offload", expert] }
         if pleArgument == "on" { args.append("--ple-ssd-offload") }
         if pleArgument == "off" { args.append("--no-ple-ssd-offload") }
@@ -154,11 +200,12 @@ final class DashboardModel: ObservableObject {
             self.settingsFingerprint = result["fingerprint"] as? String
             self.feedback = reset ? "Companion override removed." : "Saved for the next load."
             if reload {
-                let reply = try await bridge.run(CoreCommand(arguments: ["serve", "--model", model.id, "--reload", "--json"]))
+                let reply = try await bridge.run(.load(model: model.id, reload: true))
                 self.statusObject["last_load"] = reply
                 self.feedback = "Reload requested through oMLX."
             }
         }
+        if reload, errorMessage == nil { await refreshModels() }
         if errorMessage == nil, selectedID == model.id {
             let message = feedback
             await inspectSelected()
@@ -200,11 +247,16 @@ final class DashboardModel: ObservableObject {
             errorMessage = BridgeError.executableUnavailable.localizedDescription
             return
         }
-        busy = true
+        operationsInProgress += 1
         errorMessage = nil
-        defer { busy = false }
+        defer { operationsInProgress -= 1 }
         do {
             try await operation(bridge)
+        } catch BridgeError.loadBlocked(let message, let models) {
+            blockingModels = models
+            if models.isEmpty { errorMessage = message }
+        } catch is CancellationError {
+            return
         } catch {
             errorMessage = error.localizedDescription
         }

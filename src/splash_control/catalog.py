@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-PUBLIC_SETTINGS = ("external_engine", "active_profile_name", "max_context_window", "qwen4_ple_ssd_offload",
+PUBLIC_SETTINGS = ("external_engine", "active_profile_name", "qwen4_ple_ssd_offload",
                    "moe_expert_offload_enabled", "moe_expert_offload_resident_fraction")
 
 MAX_SETTINGS_BYTES = 8 * 1024 * 1024

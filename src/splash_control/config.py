@@ -21,7 +21,10 @@ _ALLOWED_TOP_LEVEL = {
     "models",
 }
 _ALLOWED_POLICY_KEYS = {"expert_memory", "ple"}
-_ALLOWED_MODEL_KEYS = _ALLOWED_POLICY_KEYS | {"inherit_approved", "checkpoint_fingerprint"}
+_ALLOWED_MODEL_KEYS = _ALLOWED_POLICY_KEYS | {
+    "inherit_approved",
+    "checkpoint_fingerprint",
+}
 _PLE_VALUES = {"inherit", "on", "auto", "off"}
 
 
@@ -103,8 +106,15 @@ def validate_config(value: Any) -> dict[str, Any]:
     if not isinstance(real_path, str) or not Path(real_path).is_absolute():
         raise ConfigError("real_splash_path must be absolute")
     _validate_defaults(value.get("defaults", {}))
-    _validate_models(value.get("models", {}))
-    return json.loads(json.dumps(value, sort_keys=True))
+    # Early companion builds saved a context cap here. oMLX owns that setting.
+    document = json.loads(json.dumps(value, sort_keys=True))
+    models = document.get("models")
+    if isinstance(models, dict):
+        for entry in models.values():
+            if isinstance(entry, dict):
+                entry.pop("max_context_window", None)
+    _validate_models(document.get("models", {}))
+    return document
 
 
 def _fingerprint(raw: bytes) -> str:

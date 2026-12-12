@@ -1,6 +1,6 @@
 import Foundation
 
-struct ModelSummary: Identifiable, Hashable {
+struct ModelSummary: Identifiable, Hashable, Sendable {
     let id: String
     let displayName: String
     let path: String
@@ -10,6 +10,7 @@ struct ModelSummary: Identifiable, Hashable {
     let loaded: Bool
     let loadKnown: Bool
     let loading: Bool
+    let isVirtual: Bool
 
     var isSplash: Bool { engine == "splash" }
 
@@ -29,7 +30,8 @@ struct ModelSummary: Identifiable, Hashable {
             engine: (settings["external_engine"] as? String) ?? "native",
             loaded: (object["loaded"] as? Bool) ?? false,
             loadKnown: object["loaded"] is Bool,
-            loading: (object["is_loading"] as? Bool) ?? false
+            loading: (object["is_loading"] as? Bool) ?? false,
+            isVirtual: (object["virtual"] as? Bool) == true
         )
     }
 }
@@ -77,7 +79,6 @@ struct PolicySummary {
 struct InspectionSummary {
     let fingerprint: String
     let path: String
-    let requestedContext: Int?
     let format: String
     let architecture: String
     let checkpointBytes: Int64
@@ -92,13 +93,10 @@ struct InspectionSummary {
               let policy = object["policy"] as? [String: Any] else {
             return nil
         }
-        let model = object["model"] as? [String: Any]
-        let settings = model?["settings"] as? [String: Any]
         let checkpointBytes = (metadata["checkpoint_bytes"] as? NSNumber)?.int64Value ?? 0
         return InspectionSummary(
             fingerprint: (metadata["fingerprint"] as? String) ?? "",
             path: (metadata["checkpoint_path"] as? String) ?? "",
-            requestedContext: settings?["max_context_window"] as? Int,
             format: (metadata["format"] as? String) ?? "unknown",
             architecture: (metadata["architecture"] as? String) ?? "unknown",
             checkpointBytes: checkpointBytes,

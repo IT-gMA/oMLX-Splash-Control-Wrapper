@@ -14,9 +14,16 @@ _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 class ClientError(RuntimeError):
-    def __init__(self, message: str, *, status: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int | None = None,
+        detail: str | None = None,
+    ):
         super().__init__(message)
         self.status = status
+        self.detail = detail
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -98,10 +105,24 @@ class OMLXClient:
                 status = response.status
         except urllib.error.HTTPError as exc:
             status = exc.code
-            exc.close()
+            detail = None
+            try:
+                raw = exc.read(MAX_RESPONSE_BYTES + 1)
+                if len(raw) <= MAX_RESPONSE_BYTES:
+                    value = json.loads(raw)
+                    if isinstance(value, dict) and isinstance(value.get("detail"), str):
+                        detail = value["detail"]
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                pass
+            finally:
+                exc.close()
+            message = f"oMLX returned HTTP {status} for {method} {path.split('?', 1)[0]}"
+            if detail:
+                message += f": {detail}"
             raise ClientError(
-                f"oMLX returned HTTP {status} for {method} {path.split('?', 1)[0]}",
+                message,
                 status=status,
+                detail=detail,
             ) from exc
         except OSError as exc:
             raise ClientError("oMLX endpoint is unavailable") from exc
@@ -133,16 +154,13 @@ class OMLXClient:
             raise ClientError("oMLX activity response has an invalid schema")
         return activity
 
-    def models_status(self) -> dict:
-        document = self._request("GET", "/v1/models/status")
-        if not isinstance(document, dict) or not isinstance(document.get("models"), list):
-            raise ClientError("oMLX model status has an invalid schema")
-        return document
-
     def load_model(self, model_id: str) -> Any:
         return self._request(
             "POST", f"/admin/api/models/{quote(model_id, safe='')}/load", mutation=True
         )
+
+    def reload_models(self) -> Any:
+        return self._request("POST", "/admin/api/reload", mutation=True)
 
     def unload_model(self, model_id: str) -> Any:
         return self._request(

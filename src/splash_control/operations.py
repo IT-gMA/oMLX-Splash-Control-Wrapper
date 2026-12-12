@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .catalog import load_model_settings
 from .client import ClientError
+from .activation import activate_for_load as activate_runtime, rollback_activation
 from .config import save_config
 from .contracts import verify_engine
 from .managed import receipt_path
@@ -20,8 +21,11 @@ from .service import _load_global_settings, inspect_model
 
 def public_row(row: dict) -> dict:
     allowed = ("id", "display_name", "loaded", "is_loading", "model_format", "config_model_type", "actual_size")
-    settings = row.get("settings") or {}
+    settings = row.get("settings")
+    if not isinstance(settings, dict):
+        settings = {}
     return {**{key: row[key] for key in allowed if key in row},
+            "virtual": is_virtual_model(row),
             "settings": {"external_engine": settings.get("external_engine")}}
 
 
@@ -36,6 +40,31 @@ def public_pressure(pressure) -> dict:
     return {key: pressure.get(key) for key in allowed} if isinstance(pressure, dict) else {}
 
 
+def is_virtual_model(row: dict) -> bool:
+    return (row.get("virtual") is True or row.get("source_type") == "builtin"
+            or str(row.get("model_path", "")).startswith("builtin://"))
+
+
+class LoadBlockedError(ValueError):
+    """Another inference model must be unloaded before starting a load."""
+
+    def __init__(self, models: list[dict]):
+        self.models = models
+        names = ", ".join(row["id"] for row in models)
+        super().__init__(f"oMLX has another model loaded or loading: {names}. Unload it before retrying.")
+
+
+def assert_no_other_models(client, target: str) -> None:
+    blockers = [
+        public_row(row) for row in client.models()["models"]
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+        and row["id"] != target and not is_virtual_model(row)
+        and (row.get("loaded") is True or row.get("is_loading") is True)
+    ]
+    if blockers:
+        raise LoadBlockedError(blockers)
+
+
 def catalog(context) -> dict:
     try:
         rows = context.client().models()["models"]
@@ -44,7 +73,7 @@ def catalog(context) -> dict:
     except ClientError:
         rows = load_model_settings(context.omlx_home / "model_settings.json")["models"]
         return {"schema_version": 1, "source": "offline_settings", "models": [
-            {"id": key, "display_name": key, "loaded": None, "settings": {"external_engine": value.get("external_engine")}}
+            public_row({"id": key, "display_name": key, "loaded": None, "settings": value})
             for key, value in rows.items() if isinstance(value, dict)]}
 
 
@@ -55,6 +84,37 @@ def registration(context) -> bool:
     return isinstance(configured, str) and launcher.is_file() and Path(configured).is_file() and launcher.samefile(configured)
 
 
+def activate_for_load(context, model, timeout):
+    loaded = context.config(required=True)
+    if not loaded.document.get("enabled"):
+        raise ValueError("the companion is disabled")
+    verify_engine(Path(loaded.document["real_splash_path"]))
+    client = context.client(timeout=timeout)
+    assert_no_other_models(client, model)
+    result = inspect_model(
+        model,
+        home=context.omlx_home,
+        client=client,
+        companion_config=loaded.document,
+        require_live_discovery=True,
+    )
+    if result.entry.settings.get("external_engine") != "splash":
+        raise ValueError("this model is not assigned to Splash")
+    selected = loaded.document.get("models", {}).get(model, {})
+    if selected.get("checkpoint_fingerprint") != result.metadata.fingerprint:
+        raise ValueError(
+            "inspect and save the policy for this exact checkpoint before loading"
+        )
+    if any(
+        feature.arguments and feature.memory_fit == "unknown"
+        for feature in (result.policy.expert, result.policy.ple)
+    ):
+        raise ValueError("fully resident policy requires a verified fit")
+    with lifecycle_lock(context):
+        assert_no_other_models(client, model)
+        return activate_runtime(context, model, timeout)
+
+
 def receipt(context, model):
     path = receipt_path(context.state_root, model)
     if not path.is_file():
@@ -62,7 +122,8 @@ def receipt(context, model):
     if path.stat().st_size > 32_768:
         raise ValueError("launch observation exceeds limit")
     value = json.loads(path.read_bytes())
-    return {k: value.get(k) for k in ("phase", "recorded_at", "checkpoint_fingerprint", "policy", "requested_context", "forwarded_context", "forwarded_budget_bytes", "pid")}
+    allowed = ("phase", "recorded_at", "checkpoint_fingerprint", "policy", "forwarded_budget_bytes", "pid")
+    return {key: value.get(key) for key in allowed}
 
 
 def assert_idle(client):
@@ -78,15 +139,15 @@ def assert_idle(client):
 
 
 @contextmanager
-def model_lock(context, model):
+def lifecycle_lock(context):
     context.state_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path = receipt_path(context.state_root, model).with_suffix(".lock")
+    path = context.state_root / "model-lifecycle.lock"
     fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         try:
             flock(fd, LOCK_EX | LOCK_NB)
         except BlockingIOError as exc:
-            raise ValueError("another companion operation is in progress for this model") from exc
+            raise ValueError("another companion load or unload is in progress") from exc
         yield
     finally:
         os.close(fd)
@@ -100,7 +161,8 @@ def checked_load(context, model, overrides, timeout, *, reload=False):
         raise ValueError("enable and register the installed wrapper before a live load")
     verify_engine(Path(loaded.document["real_splash_path"]))
     client = context.client(timeout=timeout)
-    with model_lock(context, model):
+    with lifecycle_lock(context):
+        assert_no_other_models(client, model)
         result = inspect_model(model, home=context.omlx_home, client=client, companion_config=loaded.document,
                                require_live_discovery=True)
         if result.entry.settings.get("external_engine") != "splash":
@@ -126,21 +188,30 @@ def checked_load(context, model, overrides, timeout, *, reload=False):
             if len(rows) != 1 or rows[0].get("loaded") is not False or rows[0].get("is_loading") is not False:
                 raise ValueError("unload is pending; no replacement load was requested")
             assert_idle(client)
+        assert_no_other_models(client, model)
         started = time.time()
-        client.load_model(model)
+        try:
+            client.load_model(model)
+        except ClientError as exc:
+            detail = exc.detail or str(exc)
+            if (
+                exc.status == 409
+                and "unavailable after a previous load failure" in detail
+            ):
+                assert_idle(client)
+                client.reload_models()
+                assert_no_other_models(client, model)
+                client.load_model(model)
+            else:
+                raise
         event = receipt(context, model)
         actual = [r for r in client.models()["models"] if r.get("id") == model and r.get("loaded") is True]
         if (not actual or not event or event["checkpoint_fingerprint"] != result.metadata.fingerprint
                 or not isinstance(event["recorded_at"], (int, float)) or event["recorded_at"] < started
                 or event["policy"] != list(result.policy.argument_additions)):
             raise ValueError("load returned without fresh wrapper and catalog evidence; inspect the dashboard")
-        runtime = next((row for row in client.models_status()["models"] if row.get("id") == model), {})
-        advertised = runtime.get("max_context_window")
-        requested = result.entry.settings.get("max_context_window")
-        if requested and (type(advertised) is not int or advertised < requested):
-            raise ValueError("model loaded but advertised context is lower than requested or unavailable; review oMLX before validation")
         return {"schema_version": 1, "state": "loaded", "model_id": model, "launch": event,
-                "requested_arguments": list(result.policy.argument_additions), "advertised_context": advertised,
+                "requested_arguments": list(result.policy.argument_additions),
                 "runtime_residency_verified": False}
 
 
@@ -150,22 +221,37 @@ def _request_unload(client, model):
         raise ValueError("oMLX queued the unload after activity changed; check the dashboard")
 
 
-def checked_unload(context, model):
+def checked_unload(context, model, *, stop_active=False):
     client = context.client()
-    with model_lock(context, model):
+    with lifecycle_lock(context):
         rows = [r for r in client.models()["models"] if r.get("id") == model]
-        if len(rows) != 1 or rows[0].get("is_loading") or type(rows[0].get("loaded")) is not bool:
-            raise ValueError("model state is missing, ambiguous, or changing")
+        if len(rows) != 1 or is_virtual_model(rows[0]) or rows[0].get("is_loading") or type(rows[0].get("loaded")) is not bool:
+            raise ValueError("this model cannot be unloaded while its state is unavailable or loading")
         if not rows[0]["loaded"]:
             return {"state": "already_unloaded", "model_id": model}
-        assert_idle(client)
-        _request_unload(client, model)
-        rows = [r for r in client.models()["models"] if r.get("id") == model]
-        done = len(rows) == 1 and rows[0].get("loaded") is False and rows[0].get("is_loading") is False
-        return {"state": "unloaded" if done else "unload_requested", "model_id": model}
+        if not stop_active:
+            assert_idle(client)
+        # The exact admin route owns request cancellation and deferred teardown.
+        client.unload_model(model)
+        deadline = time.monotonic() + 5
+        while True:
+            rows = [r for r in client.models()["models"] if r.get("id") == model]
+            if len(rows) == 1 and rows[0].get("loaded") is False and rows[0].get("is_loading") is False:
+                return {"state": "unloaded", "model_id": model}
+            if time.monotonic() >= deadline:
+                return {"state": "unload_requested", "model_id": model}
+            time.sleep(0.25)
 
 
-def save_preferences(context, model, expert, ple, inherit, fingerprint, reset):
+def save_preferences(
+    context,
+    model,
+    expert,
+    ple,
+    inherit,
+    fingerprint,
+    reset,
+):
     loaded = context.config(required=True)
     if loaded.fingerprint != fingerprint:
         raise ValueError("companion settings have changed; refresh before saving")
@@ -173,7 +259,11 @@ def save_preferences(context, model, expert, ple, inherit, fingerprint, reset):
     if reset:
         choices.pop(model, None)
     else:
-        proposed = {"expert_memory": expert, "ple": ple, "inherit_approved": inherit}
+        proposed = {
+            "expert_memory": expert,
+            "ple": ple,
+            "inherit_approved": inherit,
+        }
         choices[model] = proposed
         result = inspect_model(model, home=context.omlx_home, client=context.client(), companion_config=loaded.document)
         if result.entry.settings.get("external_engine") != "splash":

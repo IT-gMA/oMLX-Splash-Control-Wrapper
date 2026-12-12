@@ -29,7 +29,7 @@ Splash Control never starts Splash as a competing server. Live `splash-serve` re
 - Admin unload: `POST /admin/api/models/{model_id}/unload`, the installed admin dependency accepts a session cookie or the main bearer key
 - Profiles: `GET/POST /admin/api/models/{id}/profiles`, apply via `POST /admin/api/models/{id}/profiles/{name}/apply`
 
-Load returns only when oMLX's `get_engine` completes. If the model is already loaded and not pending unload, oMLX returns a matching no-op response. Unload may return HTTP 202 while active requests are aborted and unload completes asynchronously.
+The companion checks for other loaded or loading inference models before each load. Native utilities marked virtual are excluded. Load returns only when oMLX's `get_engine` completes. If the model is already loaded and not pending unload, oMLX returns a matching no-op response. Unload may return HTTP 202 while active requests for that exact model are aborted and oMLX finishes teardown asynchronously. The CLI requires `--stop-active` to request cancellation intentionally.
 
 ## Splash Launch Contract
 
@@ -47,6 +47,11 @@ Protected arguments from pinned oMLX must remain present and ordered compatibly:
 The wrapper may append compatible `--expert-memory` and `--ple-memory` only when the corresponding capability is known, no upstream argument already owns the field, and the exact selected model/checkpoint is verified.
 
 Never remove `--offline`, replace the staged model, change listen host, expose `SPLASH_API_KEY`, or freeform-forward arbitrary flags.
+
+oMLX resolves context and sampling from its model settings and the parameters
+it supports per request. The wrapper forwards oMLX’s launch arguments and
+limits its additions to expert memory and PLE. Legacy context values in
+companion preferences are ignored on read.
 
 ## Exact Identity
 

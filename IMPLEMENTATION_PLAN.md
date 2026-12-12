@@ -390,6 +390,28 @@ Report each criterion PASS / FAIL / BLOCKED / NOT RUN with evidence and limitati
 
 Session 1: web/source discovery and compatibility contracts, pure resolver + fixture tests. Session 2: metadata + launcher and fake binary tests. Session 3: lifecycle/API + CLI, root help augmentation and registry-generated docs, integration fixtures. Session 4: SwiftUI and UI verification, offline help and update checker UI. Session 5: live installation and measured validation. Session 6: release checker tests, maintenance/upgrade rehearsal with fixtures, complete documentation and final audit (write docs incrementally in all sessions). End every session with `PROGRESS.md`, local checkpoint and next action. Fresh agent sessions may resume from repository state; avoid consuming the entire advertised context on repetitive logs. For difficult issues, inspect source and isolate minimal reproduction before adding complexity. A second-model code review is optional, not a substitute for tests.
 
+## 12.1 Backprop invariants
+
+| §B | Date | Failure mode | §V |
+| --- | --- | --- | --- |
+| B1 | 2026-12-12 | Companion activation introduced a 32K-owned context cap and overrode oMLX per-model context. | V1 |
+| B2 | 2026-12-12 | Native Load did not auto-activate the installed wrapper, so an inactive launcher produced `wrapper_not_active`. | V2 |
+| B3 | 2026-12-12 | Native model controls had no model-specific Unload path. | V3 |
+| B4 | 2026-12-12 | oMLX cached an unavailable-after-failure state, so a corrected launcher still received a 409 until the model catalog was refreshed. | V4 |
+
+- V1: For every inspect, status, receipt, CLI and GUI load, Splash Control never
+  emits, injects, saves or displays a model context value. Upstream
+  `--max-context` arguments pass through unchanged, including a missing value.
+- V2: Native Load uses auto-activation before the first managed load; activation
+  may change only `integrations.splash_path`, rolls back on failure, and does
+  not modify `model_settings.json`.
+- V3: A selected loaded non-virtual model exposes native Unload and completes
+  through the official oMLX route; virtual models and loading/unknown states do
+  not receive unload actions.
+- V4: A 409 carrying “unavailable after a previous load failure” refreshes the
+  idle oMLX model catalog once and retries the same load; all other 409
+  responses remain explicit failures.
+
 ## 13. Revision history and completion boundary
 
 - v1: fixed shell wrapper (16G expert / 2G PLE row cache for Qwen4).

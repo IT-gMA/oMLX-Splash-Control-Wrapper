@@ -67,6 +67,7 @@ class ConfigTests(unittest.TestCase):
                     "unexpected": True,
                 }
             )
+
         with self.assertRaises(ConfigError):
             validate_config(
                 {
@@ -76,6 +77,19 @@ class ConfigTests(unittest.TestCase):
                     "defaults": {"expert_memory": "96%"},
                 }
             )
+
+    def test_legacy_context_is_ignored_when_reading_existing_config(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "config.json"
+            original = {"schema_version": 1, "enabled": True, "real_splash_path": "/opt/homebrew/bin/splash",
+                        "models": {"Exact Model": {"max_context_window": 32768, "expert_memory": "70%"}}}
+            raw = json.dumps(original).encode()
+            path.write_bytes(raw)
+            loaded = load_config(path)
+            self.assertEqual(loaded.document["models"]["Exact Model"], {"expert_memory": "70%"})
+            self.assertEqual(path.read_bytes(), raw)
+            save_config(path, loaded.document, expected_fingerprint=loaded.fingerprint)
+            self.assertNotIn("max_context_window", path.read_text())
 
 
 class LauncherTests(unittest.TestCase):

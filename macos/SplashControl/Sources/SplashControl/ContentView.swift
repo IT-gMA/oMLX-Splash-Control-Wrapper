@@ -23,10 +23,6 @@ struct ContentView: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
-        .confirmationDialog("Save policy and reload through oMLX?", isPresented: $model.confirmReload, titleVisibility: .visible) {
-            Button("Save and reload") { Task { await model.save(reload: true) } }
-            Button("Cancel", role: .cancel) {}
-        }
         .alert("Splash Control error", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
@@ -36,17 +32,55 @@ struct ContentView: View {
             Text(model.errorMessage ?? "Unknown error")
         }
         .confirmationDialog(
-            "Load \(model.selectedModel?.displayName ?? "model") through oMLX?",
-            isPresented: $model.confirmLoad,
-            titleVisibility: .visible
-        ) {
-            Button("Load through oMLX", role: .destructive) {
-                Task { await model.loadSelected() }
+            model.confirmation?.title ?? "oMLX model",
+            isPresented: Binding(get: { model.confirmation != nil }, set: { if !$0 { model.confirmation = nil } }),
+            titleVisibility: .visible,
+            presenting: model.confirmation
+        ) { action in
+            switch action {
+            case .load(let target):
+                Button("Load through oMLX") { Task { await model.load(target) } }
+            case .unload(let target):
+                Button("Stop & Unload", role: .destructive) { Task { await model.unload(target) } }
+            case .reload(let target):
+                Button("Save and reload") {
+                    Task {
+                        if model.selectedID == target.id { await model.save(reload: true) }
+                    }
+                }
             }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("oMLX will load this model using its saved companion policy.")
+        } message: { action in
+            Text(action.message)
         }
+    }
+
+    private var modelBlockers: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Unload the current oMLX model before loading another", systemImage: "exclamationmark.circle")
+                    .font(.headline)
+                ForEach(model.blockingModels) { blocker in
+                    HStack {
+                        Text(blocker.displayName).lineLimit(1)
+                        Spacer(minLength: 12)
+                        if model.pendingUnloads.contains(blocker.id) {
+                            Text("Unloading in oMLX").foregroundStyle(.secondary)
+                        } else if blocker.loading {
+                            Text("Loading in oMLX").foregroundStyle(.secondary)
+                        } else {
+                            Button("Stop & Unload…") { model.confirmation = .unload(blocker) }
+                                .accessibilityLabel("Stop and unload \(blocker.displayName)")
+                                .disabled(model.busy || model.offline)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(4)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder
@@ -65,11 +99,19 @@ struct ContentView: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
                 Divider()
+                if !model.blockingModels.isEmpty { modelBlockers }
+                if let feedback = model.feedback {
+                    Text(feedback).font(.callout).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20).padding(.top, 8)
+                }
                 ScrollView {
                     Group {
                         switch model.activeTab {
                         case "Memory":
-                            MemoryView(model: model)
+                            MemoryView(model: model) {
+                                if !model.presentKnownBlockers(for: selected) { model.confirmation = .reload(selected) }
+                            }
                         case "Runtime":
                             RuntimeView(model: model)
                         case "Launch CLI":
@@ -85,10 +127,15 @@ struct ContentView: View {
                 }
             }
             .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    ZStack {
+                        if model.busy {
+                            ProgressView().controlSize(.mini)
+                                .accessibilityLabel("oMLX operation in progress")
+                        }
+                    }.frame(width: 24, height: 24)
+                }
                 ToolbarItemGroup {
-                    if model.busy {
-                        ProgressView().controlSize(.small)
-                    }
                     Button {
                         Task { await model.inspectSelected() }
                     } label: {
@@ -100,12 +147,21 @@ struct ContentView: View {
                         Label("Dry Run", systemImage: "play.slash")
                     }
                     .disabled(!selected.isSplash)
-                    Button {
-                        model.confirmLoad = true
-                    } label: {
-                        Label("Load", systemImage: "play.fill")
+                    if selected.loaded && !selected.isVirtual {
+                        Button {
+                            model.confirmation = .unload(selected)
+                        } label: {
+                            Label("Unload", systemImage: "eject")
+                        }
+                        .disabled(selected.loading || model.offline || model.busy || model.pendingUnloads.contains(selected.id))
+                    } else {
+                        Button {
+                            if !model.presentKnownBlockers(for: selected) { model.confirmation = .load(selected) }
+                        } label: {
+                            Label("Load", systemImage: "play.fill")
+                        }
+                        .disabled(!selected.isSplash || selected.loading || model.offline || model.busy || model.settingsFingerprint == nil)
                     }
-                    .disabled(!selected.isSplash || selected.loaded || selected.loading || model.offline || model.busy || model.settingsFingerprint == nil)
                 }
             }
         } else {
@@ -121,6 +177,29 @@ struct ContentView: View {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
             }
+        }
+    }
+}
+
+enum ModelAction {
+    case load(ModelSummary)
+    case unload(ModelSummary)
+    case reload(ModelSummary)
+
+    var title: String {
+        switch self {
+        case .load(let target): return "Load \(target.displayName) through oMLX?"
+        case .unload(let target): return "Unload \(target.displayName) from oMLX?"
+        case .reload(let target): return "Save policy and reload \(target.displayName) through oMLX?"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .load:
+            return "Splash Control will activate its wrapper and restart idle oMLX only if needed, then load this model using the saved MoE and PLE policy. Context stays owned by oMLX."
+        case .unload: return "oMLX will stop any active requests for this model and release its memory."
+        case .reload: return "oMLX will reload the idle model using the saved MoE and PLE policy."
         }
     }
 }
@@ -256,7 +335,6 @@ private struct OverviewView: View {
                 ("Format", model.inspection?.format ?? selected.format),
                 ("Architecture", model.inspection?.architecture ?? selected.architecture),
                 ("Path", model.inspection?.path ?? selected.path),
-                ("Requested context", model.inspection?.requestedContext.map(String.init) ?? "Unavailable"),
             ])
             Divider()
             if let inspection = model.inspection {
@@ -310,6 +388,7 @@ private struct CapabilityColumn: View {
 
 private struct MemoryView: View {
     @ObservedObject var model: DashboardModel
+    let confirmReload: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -397,7 +476,7 @@ private struct MemoryView: View {
             HStack {
                 Button("Save for next load") { Task { await model.save() } }
                 Button("Reset companion override") { Task { await model.save(reset: true) } }
-                Button("Apply & Reload…") { model.confirmReload = true }.disabled(model.offline)
+                Button("Apply & Reload…", action: confirmReload).disabled(model.offline)
             }.disabled(model.settingsFingerprint == nil || model.busy)
             if model.inheritanceApproved {
                 Text("Saved oMLX off settings can request full residency on the next load.")

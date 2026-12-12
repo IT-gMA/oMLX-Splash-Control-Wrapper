@@ -67,7 +67,6 @@ class WrapperTests(unittest.TestCase):
             self.assertEqual(plan.argv[1:-4], self.arguments)
             self.assertEqual(plan.argument_additions, ("--expert-memory", "70", "--ple-memory", "auto"))
         receipt = json.loads(receipt_path(self.runtime, self.model).read_bytes())
-        self.assertEqual(receipt["forwarded_context"], 8192)
         self.assertEqual(receipt["phase"], "before_exec")
 
     def test_upstream_policy_takes_independent_precedence(self):
@@ -79,11 +78,23 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(self.plan("serve", "--help").argv, (str(self.real), "serve", "--help"))
         self.assertEqual(self.plan("--version").argument_additions, ())
 
-    def test_context_loss_is_reported_and_no_receipt_is_written(self):
-        args = tuple("4096" if item == "8192" else item for item in self.arguments)
-        with self.assertRaisesRegex(LaunchError, "smaller"):
-            self.plan(*args)
-        self.assertFalse(receipt_path(self.runtime, self.model).exists())
+    def test_context_flags_pass_through_without_a_companion_override(self):
+        settings_path = self.home / "model_settings.json"
+        settings = json.loads(settings_path.read_bytes())
+        settings["models"][self.model]["max_context_window"] = 449_536
+        original = json.dumps(settings)
+        settings_path.write_text(original)
+        cap_index = self.arguments.index("--max-context")
+        remaining = self.arguments[:cap_index] + self.arguments[cap_index + 2:]
+        for upstream in (remaining, remaining + ("--max-context", "449536"),
+                         remaining + ("--max-context=32768",)):
+            with self.subTest(upstream=upstream):
+                plan = self.plan(*upstream)
+                self.assertEqual(plan.argv[1:], upstream + ("--expert-memory", "70", "--ple-memory", "auto"))
+                receipt = json.loads(receipt_path(self.runtime, self.model).read_bytes())
+                self.assertNotIn("requested_context", receipt)
+                self.assertNotIn("forwarded_context", receipt)
+                self.assertEqual(settings_path.read_text(), original)
 
     def test_refuses_changed_checkpoint_and_mismatched_staging(self):
         original = self.config.read_bytes()

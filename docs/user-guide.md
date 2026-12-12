@@ -24,9 +24,12 @@ Companion version: `0.1.0`.
 - **Integration** — local doctor checks and model refresh. Upstream release
   checking is a separate explicit CLI action (`omlx-splash update --check`).
 
-The app is read-only at launch. It never auto-loads a model. **Load** asks for
-confirmation and requests the official oMLX load route; it is disabled for
-non-Splash, already-loaded, or loading models.
+The app opens in read-only mode. **Load** requests the official oMLX load route
+after confirmation. If another inference model is loaded or loading, the app
+lists the blocking model. **Stop & Unload** asks oMLX to cancel that model’s
+active requests and release it. Wait for the unload to finish, then use **Load**
+again. The toolbar also offers **Unload** for the selected loaded model.
+Built-in utilities such as MarkItDown are excluded from the inference-model check.
 
 ## Memory policy
 
@@ -98,14 +101,14 @@ loads nothing.
 
 ## What the app cannot do
 
-- It cannot raise oMLX's memory reservation or recover a context cap oMLX
-  already removed. Requested, forwarded, planned, and advertised context are
-  reported separately; a silent shrink is a stop-and-decide condition.
+- Set context and default sampling under the model’s Sampling Parameters in
+  oMLX. Send supported per-request parameters to oMLX through its OpenAI-compatible
+  API. Splash Control preserves the launch arguments supplied by oMLX.
 - It cannot add controls to the official oMLX dashboard. Native Memory Saving
   controls remain greyed out while an external engine serves the model —
   that is expected; Splash Control owns those controls instead.
-- Header math estimates resident bytes. Achieved residency, hit rates, and
-  context come from Splash runtime status/logs, not from the preview.
+- The preview estimates resident bytes from checkpoint headers. Check Splash
+  runtime status and logs for measured residency and hit rates.
 
 ## Save a policy before a real load
 
@@ -120,3 +123,14 @@ For the CLI, use the exact model ID and the configuration fingerprint printed by
 `omlx-splash policy --model MODEL_ID --json`. Pass that value as
 `--expected-fingerprint` with `--save` or `--reset`. Use
 `--approve-inheritance` to opt in to an existing oMLX off setting.
+
+For CLI unload, use `omlx-splash unload --model MODEL_ID` for an idle model.
+Pass `--stop-active` to let oMLX cancel requests for that exact model first.
+When oMLX queues teardown, the companion waits briefly and reports
+`unload_requested` if the model is still loaded.
+
+The native Load action and explicit CLI `serve --auto-activate` register the
+companion launcher automatically when oMLX is idle. The activation changes
+only `integrations.splash_path` and restarts oMLX through its official lifecycle
+CLI. Context and all other model settings remain owned by oMLX. A successful
+load keeps the wrapper registered; a failed load rolls the launcher path back.

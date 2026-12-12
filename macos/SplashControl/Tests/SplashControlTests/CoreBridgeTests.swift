@@ -29,15 +29,22 @@ struct CoreBridgeTests {
     }
 
     @Test
-    func loadNeverKeepsDryRun() {
-        let command = CoreCommand.load(
-            model: "Exact Model",
-            expert: nil,
-            ple: nil
-        )
+    func loadAutoActivatesWithoutOwningContext() {
+        #expect(CoreCommand.load(model: "Exact Model").arguments == [
+            "serve",
+            "--model",
+            "Exact Model",
+            "--auto-activate",
+            "--json",
+        ])
+        #expect(!CoreCommand.load(model: "Exact Model").arguments.contains("--max-context-window"))
+        #expect(CoreCommand.load(model: "Exact Model", reload: true).arguments.last == "--reload")
+    }
 
-        #expect(!command.arguments.contains("--dry-run"))
-        #expect(command.arguments.contains("--json"))
+    @Test
+    func unloadPreservesExactModelIDAndUsesOfficialLifecycleCommand() {
+        #expect(CoreCommand.unload(model: "Native / Model").arguments
+            == ["unload", "--model", "Native / Model", "--stop-active", "--json"])
     }
 
     @Test
@@ -49,7 +56,7 @@ struct CoreBridgeTests {
             "model_format": "safetensors",
             "config_model_type": "qwen4_moe_text",
             "loaded": true,
-            "settings": ["external_engine": "splash"],
+            "settings": ["external_engine": "splash", "max_context_window": 449_536],
         ]))
 
         #expect(model.id == "Exact Model")

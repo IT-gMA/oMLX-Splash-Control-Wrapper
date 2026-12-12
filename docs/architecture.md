@@ -39,8 +39,8 @@ The companion saves a policy against the exact checkpoint fingerprint. On each
 child start, including supervised restarts, the wrapper verifies the staged model
 and the installed upstream fingerprints, reads the effective stored settings, and
 adds only memory flags that upstream does not own. Unsaved models pass through.
-A small launch record captures proposed arguments and forwarded context before
-exec. The CLI checks the current model state and the record after a load request.
+A small launch record captures the applied offload arguments before exec.
+The CLI checks the current model state and the record after a load request.
 
 The pinned oMLX admin API supplies no request identifier to its child launcher.
 Per-invocation overrides are available in a dry run. A live load uses the
@@ -59,8 +59,6 @@ caller's temporary settings.
 
 ## Known upstream limitation
 
-oMLX's planner fixes memory/context reservations *before* the Splash child
-launches, so the wrapper cannot increase the reservation or restore a cap
-oMLX removed. The companion therefore refuses unsafe fully-resident loads
-without a verified fit and reports requested vs effective context honestly
-instead of circumventing the guard. Native MLX models are unaffected.
+oMLX's planner determines memory and context reservations before it launches
+Splash. Splash Control preserves those launch arguments and requires a verified
+memory fit for its fully resident offload policies.

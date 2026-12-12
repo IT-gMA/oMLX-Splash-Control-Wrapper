@@ -116,10 +116,6 @@ def saved_launch(launcher: Path, arguments: tuple[str, ...], document: dict, hom
     if any(feature.requested and feature.capability == "unknown" for feature in (policy.expert, policy.ple)):
         raise LaunchError("managed policy has an unverified capability")
     plan = plan_launch(launcher, arguments, real_splash_path=real, argument_additions=policy.argument_additions)
-    context = forwarded_int(arguments, "--max-context")
-    requested = entry.get("max_context_window")
-    if requested and policy.argument_additions and (context is None or context < requested):
-        raise LaunchError("upstream forwarded a smaller or unspecified context; review the requested cap")
     budget = forwarded_int(arguments, "--max-memory")
     draft = Path(require_flag_value(arguments, "--draft-model"))
     if policy.argument_additions:
@@ -136,5 +132,5 @@ def saved_launch(launcher: Path, arguments: tuple[str, ...], document: dict, hom
             raise LaunchError("upstream draft path is not absolute")
     write_receipt(runtime, model, {"schema_version": 1, "phase": "before_exec", "recorded_at": time.time(),
             "checkpoint_fingerprint": metadata.fingerprint, "policy": list(plan.argument_additions),
-            "requested_context": requested, "forwarded_context": context, "forwarded_budget_bytes": budget, "pid": os.getpid()})
+            "forwarded_budget_bytes": budget, "pid": os.getpid()})
     return plan

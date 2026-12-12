@@ -59,7 +59,8 @@ Load one exact model through the existing oMLX Splash lifecycle.
 ```text
 usage: omlx-splash serve [-h] --model MODEL [--moe-ssd-offload VALUE]
                          [--ple-ssd-offload | --no-ple-ssd-offload]
-                         [--dry-run] [--reload] [--timeout TIMEOUT] [--json]
+                         [--dry-run] [--reload] [--auto-activate]
+                         [--timeout TIMEOUT] [--json]
 
 Load one exact model through the existing oMLX Splash lifecycle.
 
@@ -78,6 +79,8 @@ options:
   --dry-run             Resolve only; no state or load writes.
   --reload              Explicitly unload an idle model before applying its
                         saved policy.
+  --auto-activate       Back up settings, activate the wrapper, restart idle
+                        oMLX, and roll back on load failure.
   --timeout TIMEOUT     Maximum seconds to wait for the official oMLX load
                         request.
   --json                Emit the stable JSON envelope.
@@ -122,13 +125,15 @@ options:
 Request safe model unload through oMLX.
 
 ```text
-usage: omlx-splash unload [-h] --model MODEL [--json]
+usage: omlx-splash unload [-h] --model MODEL [--stop-active] [--json]
 
 Request safe model unload through oMLX.
 
 options:
   -h, --help     show this help message and exit
   --model MODEL  Exact installed oMLX model ID.
+  --stop-active  Allow oMLX to stop this model’s active requests before
+                 unloading it.
   --json         Emit the stable JSON envelope.
 ```
 

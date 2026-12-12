@@ -26,12 +26,43 @@ are integrated into the canonical repository under
   Qwen4, Inkling and dense Qwen3.8; unsupported fields remain inert rather than
   blocking save or load. Runtime expert-slot/PLE residency counters remain
   unverified.
+- The corrected installed app removed all context reporting and control from
+  Splash Control. GUI Load auto-activates the wrapper without changing
+  `model_settings.json`; a stale oMLX load failure is refreshed and retried
+  once. GUI Unload passed for Qwen4.
+- Final signed `/Applications/Splash Control.app` verification preserved oMLX
+  `max_context_window: 800768`, oMLX runtime status reported 800,768, native
+  Splash received `auto` context, and the wrapper appended only expert/PLE
+  flags.
+- The final live upgrade was backed up at
+  `~/.omlx/splash-control/backups/final-upgrade-20261212-182857`. The installed
+  companion config no longer contains the ignored legacy Inkling 32K field;
+  all three offload policies were preserved.
 - Computer Use launched the installed app and completed native Load flows for
   Qwen4, Inkling and dense Qwen3.8. The resulting UI usability evidence and
   follow-up gaps are in
   [reports/native-ui/2026-12-12-computer-use-smoke.md](reports/native-ui/2026-12-12-computer-use-smoke.md).
 
-See [independent verification](reports/verification/2026-12-12-audit.md) for the
-test matrix, findings, and remaining limits. The production setup still points
-to the real Splash launcher after exact restoration. Permanent Gate E
-registration and broader Gate F residency/benchmark validation remain pending.
+See [independent verification](reports/verification/2026-12-12-audit.md) for
+the original test matrix, findings, and remaining limits. The production
+setup now registers `~/.omlx/splash-control/launcher`; direct Splash remains
+the recorded rollback path. Broader Gate F actual-residency and benchmark
+validation remain pending.
+
+## Model lifecycle and context follow-up
+
+- The native app keeps its progress indicator inside a fixed 24-point toolbar slot.
+- The API guard refuses to load with another real model loaded or loading. The
+  app offers model-specific Stop & Unload and refreshes its view afterward.
+- Context and sampling are configured in oMLX. Splash Control reports offload
+  settings and the wrapper adds only MoE and PLE arguments.
+- Legacy companion context values are ignored. Explicit registration changes
+  only `integrations.splash_path`.
+- The current package passed 93 Python tests plus 10 subtests, five Swift
+  tests, generated-docs and diff checks, strict app signature verification,
+  and the temporary-home install/rollback rehearsal.
+- The `/Applications` app and installed Python payload now match this revision.
+  A final native Qwen4 Load/Unload smoke left oMLX healthy, Qwen4 Idle, no
+  active or waiting requests, and virtual MarkItDown available.
+- [Lifecycle and context verification](reports/verification/2026-12-12-lifecycle-tweaks.md)
+  records the fixture and package results.
