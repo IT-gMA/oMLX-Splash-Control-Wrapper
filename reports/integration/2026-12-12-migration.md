@@ -64,16 +64,20 @@ manifest and keeps companion CLI/payload state under
   verified, and icon resource matched the source ICNS.
 - Install rehearsal: signed app copy, entrypoints, registered-uninstall guard,
   rollback and uninstall passed under an isolated temporary home.
+- System app: installed under `/Applications/Splash Control.app`; CLI
+  `splash-control 0.1.0` and strict app signature verified.
 - Git: migration committed and canonical working tree returned clean.
 
 ## Live boundaries
 
-The migration did not register the wrapper, change oMLX settings, restart the
-server, or load a model. A write probe to `/Applications` was denied by the
-active sandbox with `Operation not permitted`, so the system-wide app copy was
-not attempted. This sandbox boundary is separate from macOS Accessibility or
-Screen Recording.
+The approved live window temporarily registered the wrapper and applied 32K
+caps to Qwen4, Inkling and dense Qwen3.8. Each model completed a short
+inference request through the wrapper, after which the exact original
+settings and launcher path were restored. See
+`2026-12-12-live-smoke.md` for measured evidence.
 
-The prepared dry-run/install path is ready for a future approved session with
-write access to `/Applications`. Live 32K model residency and native Finder,
-Dock or Command-Tab appearance are not inferred from package or fixture tests.
+Native Finder, Dock, Command-Tab, and Splash Control window inspection remain
+unverified. Enabling the VS Code setting made Computer Use available, but the
+macOS privacy checks still identify the separate hidden identity
+`/Users/naga/.copilot/computer-use/Copilot Computer Use.app`; that app requires
+its own Accessibility and Screen Recording grants.

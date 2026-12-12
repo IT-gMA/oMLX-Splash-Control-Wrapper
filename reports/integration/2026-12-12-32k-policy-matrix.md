@@ -31,19 +31,47 @@ confirmed unsupported feature on a model assigned to Splash.
 
 ## Live evidence
 
+An approved 32K window was executed through the installed wrapper. oMLX was
+idle before activation, all three target models were unloaded, and exact
+`settings.json` / `model_settings.json` backups were restored byte-for-byte
+after the test.
+
 | Check | Status |
 | --- | --- |
 | Canonical staged app/package | PASS |
 | Shared 32K policy dry-run fixture | PASS |
-| Real oMLX child launch | NOT RUN |
-| Actual forwarded context | NOT RUN |
-| Actual expert/PLE argv receipt | NOT RUN |
-| Runtime expert residency | NOT RUN |
-| PLE backing/row cache | NOT RUN |
-| Inference completion | NOT RUN |
-| Swap and memory observations | NOT RUN |
+| Real oMLX child launch | PASS |
+| Actual forwarded context | PASS — 32,768 for all three |
+| Actual expert/PLE argv receipt | PASS — capability-specific receipt shown below |
+| Runtime expert residency counters | NOT RUN — Splash child status counters were not exposed through a verified companion API |
+| PLE runtime backing/row-cache counters | NOT RUN — launch receipt and argv semantics only |
+| Inference completion | PASS — all three returned a visible final answer |
+| Swap and memory observations | PASS — `pressure_level: ok`; no swap growth during the model test sequence |
 
-The installed `/Applications` app and live wrapper were not changed because
-the system Applications write was denied by the active sandbox. Therefore the
-table above is fixture/dry-run evidence only and must not be presented as live
-residency or inference evidence.
+| Exact model | Actual launch receipt | Completion | Result |
+| --- | --- | --- | --- |
+| `Qwen4-35B-A3B-oQ4e-mtp` | `--expert-memory 12683575296 --ple-memory auto`, context 32768, budget 26,489,158,062 | `7` | 28 completion tokens in 580.1 ms; `pressure_level: ok` |
+| `Inkling-2-Mini-oQ4e-mtp` | `--expert-memory 9631604326`, context 32768, budget 20,943,970,219; no PLE flag | `1` | 45 completion tokens in 2,064.6 ms; `pressure_level: ok` |
+| `Qwen3.8-27B-oQ3e-mtp` | No expert or PLE flags, context 32768, budget 19,953,363,391 | `7` | 36 completion tokens in 730.4 ms; `pressure_level: ok` |
+
+The Qwen4 parent/server argv normalized the PLE `auto` value away when
+constructing the native worker command. The wrapper launch receipt still
+records `--ple-memory auto`, and Splash's parser defines `auto` as its
+automatic/default row-cache policy. This proves launch intent and forwarded
+semantics, not runtime PLE page residency.
+
+## Restoration
+
+- Restored `integrations.splash_path` to `/opt/homebrew/bin/splash`.
+- Restored Qwen4 context to 524,288.
+- Restored Inkling context to 465,920.
+- Restored dense Qwen3.8 to its original unset context.
+- Verified both restored files against the original SHA-256 values.
+- Restarted oMLX; no test model was loaded, active, or queued.
+- Final swap usage was 348.06 MiB, below the 356.06 MiB pre-test baseline.
+
+The signed Splash Control app remains installed in `/Applications`; the
+companion payload and saved per-model policies remain under
+`~/.omlx/splash-control/`. Native Finder/Dock/Cmd-Tab and app-window inspection
+were not performed by Computer Use because macOS TCC had not granted the hidden
+`Copilot Computer Use.app` helper identity.
