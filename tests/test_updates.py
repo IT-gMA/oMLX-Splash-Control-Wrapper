@@ -90,6 +90,16 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(result["projects"]["splash"]["status"], "ok")
             self.assertEqual(result["projects"]["splash"]["latest_stable"]["tag"], "1.8.1")
 
+    def test_reports_reviewed_splash_1_8_1(self):
+        with tempfile.TemporaryDirectory() as temporary, patch(
+            "splash_control.updates.installed_versions",
+            return_value={"omlx": "0.8.6rc1", "splash": "1.8.1"},
+        ):
+            result = run_update_check(
+                cache_dir=temporary, offline=True, include_prereleases=False
+            )
+        self.assertEqual(result["projects"]["splash"]["tested"], "1.8.1")
+
     def test_partial_failure_preserves_other_project_result(self):
         with tempfile.TemporaryDirectory() as temporary, patch(
             "splash_control.updates.installed_versions",

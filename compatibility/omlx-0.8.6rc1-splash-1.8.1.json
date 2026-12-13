@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "retrieved_at": "2026-12-13T04:14:58Z",
+  "status": "live_lifecycle_verified",
+  "platform": {
+    "os": "macOS 27.2.1",
+    "architecture": "arm64",
+    "chip": "Apple M5 Pro",
+    "memory_bytes": 51539607552
+  },
+  "projects": {
+    "omlx": {
+      "repository": "jundot/omlx",
+      "installed_tag": "v0.8.6rc1",
+      "installed_commit": "9f86abb63f5c23066933cc9a96e0f35e4b3c40c7",
+      "tested_tag": "v0.8.6rc1",
+      "release_channel": "prerelease",
+      "release_url": "https://github.com/jundot/omlx/releases/tag/v0.8.6rc1"
+    },
+    "splash": {
+      "repository": "incoai/splash",
+      "installed_tag": "1.8.1",
+      "installed_commit": "2589261feaeb32d6b50e64ae95ca90ea1c9f4e4d",
+      "tested_tag": "1.8.1",
+      "release_channel": "stable",
+      "latest_stable": "1.8.1",
+      "release_url": "https://github.com/incoai/splash/releases/tag/1.8.1"
+    }
+  },
+  "contracts": {
+    "omlx_forwards_expert_memory": false,
+    "omlx_forwards_ple_memory": false,
+    "splash_accepts_expert_memory": true,
+    "splash_accepts_ple_memory": true
+  },
+  "tests": {
+    "splash_executable_help": "passed",
+    "live_runtime": "load_and_unload_passed",
+    "live_model_id": "Qwen4-35B-A3B-oQ4e-mtp",
+    "forwarded_memory_flags": ["--expert-memory", "11777605632", "--ple-memory", "auto"],
+    "runtime_residency": "not_verified"
+  }
+}

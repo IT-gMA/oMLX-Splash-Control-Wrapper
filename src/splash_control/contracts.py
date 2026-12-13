@@ -21,6 +21,14 @@ DIGESTS = {
     SPLASH: "fd244925e609ca224d2f129ba1ef8a7e7ccabab90fcdb9ca7d218e2dc4e5d972",
 }
 OFFICIAL_COMMANDS = frozenset({"start", "stop", "restart", "serve", "launch", "diagnose", "cluster"})
+SPLASH_RELEASE_DIGEST_OVERRIDES = {
+    "1.8.0": {},
+    "1.8.1": {
+        SPLASH_PAYLOAD / "engine/splash": "20faf2951ef28181b8043a471e5a4e6f3731b0e42222c4366584fef1142156ce",
+        SPLASH_PAYLOAD / "install/launcher.py": "87002f59fbdf94d71d0e3c2014471453d20f2ba0d981d7337fc7047d25f63660",
+        SPLASH_PAYLOAD / "release.json": "6fea6a5d9967d3870cab5044ec38e384fcf8053fbfc63fabd574478db2557343",
+    },
+}
 
 
 def matches(path: Path, digest: str) -> bool:
@@ -45,7 +53,10 @@ def verify_engine(real: Path) -> None:
     from .updates import installed_versions
     if not real.is_file() or not SPLASH.is_file() or not os.path.samefile(real, SPLASH):
         raise ValueError("real Splash differs from the reviewed installation")
-    if installed_versions() != {"omlx": "0.8.6rc1", "splash": "1.8.0"}:
+    versions = installed_versions()
+    overrides = SPLASH_RELEASE_DIGEST_OVERRIDES.get(versions.get("splash"))
+    if versions.get("omlx") != "0.8.6rc1" or overrides is None:
         raise ValueError("installed upstream version pair requires compatibility review")
-    if not all(matches(path, DIGESTS[path]) for path in set(DIGESTS) - {PARSER, OFFICIAL}):
+    reviewed = {**DIGESTS, **overrides}
+    if not all(matches(path, digest) for path, digest in reviewed.items() if path not in {PARSER, OFFICIAL}):
         raise ValueError("installed integration or executable changed since compatibility review")
