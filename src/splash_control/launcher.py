@@ -4,7 +4,9 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Mapping, Sequence
+
+from .runtime_options import runtime_arguments, runtime_options
 
 _SIZE = re.compile(r"[1-9][0-9]*[KMGTP]", re.ASCII)
 _MEMORY_FLAGS = ("--expert-memory", "--ple-memory")
@@ -128,6 +130,7 @@ def plan_launch(
     *,
     real_splash_path: str | Path,
     argument_additions: Sequence[str] = (),
+    runtime_overrides: Mapping[str, str] | None = None,
 ) -> LaunchPlan:
     """Plan one exact Splash invocation without executing or rebuilding its argv."""
     if not upstream_argv:
@@ -135,13 +138,52 @@ def plan_launch(
     real = _validate_real_binary(real_splash_path, launcher_path)
     command = tuple(upstream_argv)
     additions = tuple(argument_additions)
+    runtime = runtime_options(runtime_overrides)
     if command[0] != "serve":
-        if additions:
-            raise LaunchError("memory-policy additions cannot accompany non-serve calls")
+        if additions or runtime:
+            raise LaunchError("launch policy cannot accompany non-serve calls")
         return LaunchPlan((str(real), *command), (), True)
     _validate_additions(additions)
     _validate_serve_argv(command[1:], additions)
-    return LaunchPlan((str(real), *command, *additions), additions, not bool(additions))
+    if runtime:
+        command = _rewrite_runtime(command, runtime)
+    return LaunchPlan((str(real), *command, *additions), additions, not (additions or runtime))
+
+
+def _rewrite_runtime(command: tuple[str, ...], runtime: Mapping[str, str]) -> tuple[str, ...]:
+    arguments, omissions = runtime_arguments(runtime)
+    valued = arguments[:-1] if arguments[-1:] == ("--disable-ane",) else arguments
+    values = dict(zip(valued[::2], valued[1::2]))
+    toggle_ane = "--disable-ane" in arguments or "--disable-ane" in omissions
+    for flag in values:
+        existing = _flag_values(command, flag)
+        if len(existing) > 1 or "" in existing:
+            raise LaunchError(f"invalid or repeated upstream runtime argument: {flag}")
+    if toggle_ane and (
+        command.count("--disable-ane") > 1
+        or any(token.startswith("--disable-ane=") for token in command)
+    ):
+        raise LaunchError("invalid or repeated upstream --disable-ane")
+    if runtime.get("ane_prefill") == "no" and "--recalibrate-ane" in command:
+        raise LaunchError("disabling ANE conflicts with upstream --recalibrate-ane")
+
+    result: list[str] = []
+    position = 0
+    while position < len(command):
+        token = command[position]
+        flag, separator, _ = token.partition("=")
+        if flag in values:
+            result.extend((flag, values.pop(flag)))
+            position += 1 if separator else 2
+            continue
+        if token not in omissions:
+            result.append(token)
+        position += 1
+    for flag, value in values.items():
+        result.extend((flag, value))
+    if runtime.get("ane_prefill") == "no" and "--disable-ane" not in result:
+        result.append("--disable-ane")
+    return tuple(result)
 
 
 def exec_plan(plan: LaunchPlan, environment: dict[str, str] | None = None) -> None:

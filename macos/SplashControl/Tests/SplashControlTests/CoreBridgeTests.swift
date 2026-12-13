@@ -30,6 +30,26 @@ struct CoreBridgeTests {
     }
 
     @Test
+    func runtimeOverridesOmitUntouchedAutoAndExplicitlyClearPreviousChoices() {
+        let saved = SplashRuntimeOverrides(["kv_format": "nvfp4", "ane_prefill": "no"])
+        var draft = SplashRuntimeOverrides()
+        #expect(draft.arguments().isEmpty)
+        #expect(draft[.stateFormat] == "auto")
+        draft[.activations] = "engine-auto"
+        draft[.anePrefill] = "yes"
+        let command = CoreCommand.dryRun(
+            model: "Exact Qwen4",
+            expert: nil,
+            ple: nil,
+            runtimeArguments: draft.arguments(replacing: saved)
+        )
+        #expect(Array(command.arguments.suffix(6)) == [
+            "--kv-format", "auto", "--activations", "engine-auto", "--ane-prefill", "yes",
+        ])
+        #expect(!SplashRuntimeOverrides.Field.activations.choices.contains("int8"))
+    }
+
+    @Test
     func loadAutoActivatesWithoutOwningContext() {
         #expect(CoreCommand.load(model: "Exact Model").arguments == [
             "serve",
@@ -209,7 +229,7 @@ struct CoreBridgeTests {
 
     @MainActor
     @Test
-    func loadSavesPendingExpertPercentageBeforeLoading() async throws {
+    func loadSavesPendingMemoryAndRuntimeOverridesBeforeLoading() async throws {
         let files = FileManager.default
         let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try files.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -217,7 +237,9 @@ struct CoreBridgeTests {
         let executable = directory.appendingPathComponent("policy-fixture")
         let log = directory.appendingPathComponent("calls.log")
         let state = directory.appendingPathComponent("saved-expert.txt")
+        let runtime = directory.appendingPathComponent("saved-state-format.txt")
         try "70%".write(to: state, atomically: false, encoding: .utf8)
+        try "bf16".write(to: runtime, atomically: false, encoding: .utf8)
         try """
         #!/bin/sh
         printf '%s\\n' "$*" >> "\(log.path)"
@@ -228,11 +250,12 @@ struct CoreBridgeTests {
                 prev=""
                 for a in "$@"; do
                   if [ "$prev" = "--moe-ssd-offload" ]; then printf '%s' "$a" > "\(state.path)"; fi
+                  if [ "$prev" = "--state-format" ]; then printf '%s' "$a" > "\(runtime.path)"; fi
                   prev="$a"
                 done
                 printf '%s\\n' '{"fingerprint":"stamp-after-save"}' ;;
               *--save*) printf '%s\\n' '{"fingerprint":"stamp-after-save"}' ;;
-              *) printf '{"fingerprint":"stamp-before","preferences":{"expert_memory":"%s","ple":"on"}}\\n' "$(cat "\(state.path)")" ;;
+              *) printf '{"fingerprint":"stamp-before","preferences":{"expert_memory":"%s","ple":"on","runtime":{"state_format":"%s"}}}\\n' "$(cat "\(state.path)")" "$(cat "\(runtime.path)")" ;;
             esac ;;
           serve) printf '%s\\n' '{"state":"loaded"}' ;;
           catalog) printf '%s\\n' '{"source":"omlx_discovery","models":[]}' ;;
@@ -247,14 +270,18 @@ struct CoreBridgeTests {
         dashboard.selectedID = target.id
         await dashboard.inspectSelected()
         #expect(dashboard.expertPercent == 70)
+        #expect(dashboard.runtimeOverrides[.stateFormat] == "bf16")
         #expect(!dashboard.hasUnsavedPolicyEdits)
 
         dashboard.expertPercent = 45
+        dashboard.runtimeOverrides[.stateFormat] = "auto"
         #expect(dashboard.hasUnsavedPolicyEdits)
         await dashboard.load(target)
 
         let calls = try String(contentsOf: log, encoding: .utf8)
         #expect(calls.contains("--moe-ssd-offload 45%"))
+        #expect(calls.contains("--state-format auto"))
+        #expect(try String(contentsOf: runtime, encoding: .utf8) == "auto")
         #expect(calls.contains("serve --model acme/MoE-35B"))
         let saveIndex = calls.range(of: "--moe-ssd-offload 45%")?.lowerBound
         let serveIndex = calls.range(of: "serve --model acme/MoE-35B")?.lowerBound

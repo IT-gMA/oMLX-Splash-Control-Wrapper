@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "status": "live_lifecycle_and_inference_verified",
+  "projects": {
+    "omlx": {
+      "repository": "jundot/omlx",
+      "installed_tag": "v0.8.6rc2",
+      "installed_commit": "640b13b8636de7cfcf0ec0ec9ab467dc4537f99f",
+      "tested_tag": "v0.8.6rc2",
+      "release_channel": "prerelease",
+      "release_url": "https://github.com/jundot/omlx/releases/tag/v0.8.6rc2",
+      "macos_26_27_dmg_sha256": "97231668564766e58f6114a78208d1d03e46189361bf8ed0618fc03a6125c432"
+    },
+    "splash": {
+      "repository": "incoai/splash",
+      "installed_tag": "1.8.1",
+      "installed_commit": "2589261feaeb32d6b50e64ae95ca90ea1c9f4e4d",
+      "tested_tag": "1.8.1",
+      "release_channel": "stable",
+      "release_url": "https://github.com/incoai/splash/releases/tag/1.8.1"
+    }
+  },
+  "contracts": {
+    "omlx_model_settings_version": 4,
+    "omlx_forwards_expert_memory": false,
+    "omlx_forwards_ple_memory": false,
+    "splash_supports_forced_int8_activations": false,
+    "splash_supports_forced_ane": false,
+    "runtime_overrides_scope": "model_child_launch"
+  },
+  "tests": {
+    "official_source_review": "passed",
+    "splash_executable_help": "passed",
+    "live_runtime": "two Qwen4 loads, short completions, and unloads passed at 48 GB",
+    "runtime_residency": "not_verified"
+  }
+}

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from splash_control.updates import UpdateError, run_update_check
+from splash_control.updates import UpdateError, _tested_record, run_update_check
 
 
 OMLX_RELEASES = [
@@ -99,6 +99,12 @@ class UpdateTests(unittest.TestCase):
                 cache_dir=temporary, offline=True, include_prereleases=False
             )
         self.assertEqual(result["projects"]["splash"]["tested"], "1.8.1")
+
+    def test_selects_pair_specific_record_for_rc2_and_rollback(self):
+        rc2 = _tested_record({"omlx": "v0.8.6rc2", "splash": "1.8.1"})
+        rc1 = _tested_record({"omlx": "0.8.6rc1", "splash": "1.8.1"})
+        self.assertEqual(rc2["omlx"]["installed_tag"], "v0.8.6rc2")
+        self.assertEqual(rc1["omlx"]["tested_tag"], "v0.8.6rc1")
 
     def test_partial_failure_preserves_other_project_result(self):
         with tempfile.TemporaryDirectory() as temporary, patch(

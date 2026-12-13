@@ -62,8 +62,13 @@ Load one exact model through the existing oMLX Splash lifecycle.
 ```text
 usage: omlx-splash serve [-h] --model MODEL [--moe-ssd-offload VALUE]
                          [--ple-ssd-offload | --no-ple-ssd-offload]
-                         [--dry-run] [--reload] [--assign-splash]
-                         [--auto-activate] [--timeout TIMEOUT] [--json]
+                         [--kv-format {auto,bf16,int8,nvfp4}]
+                         [--state-format {auto,fp32,bf16}]
+                         [--activations {auto,bf16,engine-auto}]
+                         [--cached-states {auto,exact,int8}]
+                         [--ane-prefill {auto,yes,no}] [--dry-run] [--reload]
+                         [--assign-splash] [--auto-activate]
+                         [--timeout TIMEOUT] [--json]
 
 Load one exact model through the existing oMLX Splash lifecycle.
 
@@ -79,6 +84,21 @@ options:
                         automatic row cache.
   --no-ple-ssd-offload  Request a fully resident PLE table after safety
                         checks.
+  --kv-format {auto,bf16,int8,nvfp4}
+                        Inherit oMLX by default; explicit values apply on the
+                        next Splash launch.
+  --state-format {auto,fp32,bf16}
+                        Inherit oMLX by default; explicit values apply on the
+                        next Splash launch.
+  --activations {auto,bf16,engine-auto}
+                        auto inherits oMLX; engine-auto lets Splash use INT8
+                        where supported (never forces INT8).
+  --cached-states {auto,exact,int8}
+                        Inherit oMLX by default; explicit values apply on the
+                        next Splash launch.
+  --ane-prefill {auto,yes,no}
+                        Inherit oMLX by default; explicit values apply on the
+                        next Splash launch.
   --dry-run             Resolve only; no state or load writes.
   --reload              Explicitly unload an idle model before applying its
                         saved policy.
@@ -204,8 +224,13 @@ options:
 
 ```text
 usage: omlx-splash policy [-h] --model MODEL [--moe-ssd-offload VALUE]
-                          [--ple-ssd-offload | --no-ple-ssd-offload] [--json]
-                          [--save | --reset] [--approve-inheritance]
+                          [--ple-ssd-offload | --no-ple-ssd-offload]
+                          [--kv-format {auto,bf16,int8,nvfp4}]
+                          [--state-format {auto,fp32,bf16}]
+                          [--activations {auto,bf16,engine-auto}]
+                          [--cached-states {auto,exact,int8}]
+                          [--ane-prefill {auto,yes,no}] [--json] [--save |
+                          --reset] [--approve-inheritance]
                           [--expected-fingerprint EXPECTED_FINGERPRINT]
 
 options:
@@ -220,6 +245,21 @@ options:
                         automatic row cache.
   --no-ple-ssd-offload  Request a fully resident PLE table after safety
                         checks.
+  --kv-format {auto,bf16,int8,nvfp4}
+                        Inherit oMLX by default; explicit values apply on the
+                        next Splash launch.
+  --state-format {auto,fp32,bf16}
+                        Inherit oMLX by default; explicit values apply on the
+                        next Splash launch.
+  --activations {auto,bf16,engine-auto}
+                        auto inherits oMLX; engine-auto lets Splash use INT8
+                        where supported (never forces INT8).
+  --cached-states {auto,exact,int8}
+                        Inherit oMLX by default; explicit values apply on the
+                        next Splash launch.
+  --ane-prefill {auto,yes,no}
+                        Inherit oMLX by default; explicit values apply on the
+                        next Splash launch.
   --json                Emit the stable JSON envelope.
   --save                Save for the next load.
   --reset               Remove the companion override.

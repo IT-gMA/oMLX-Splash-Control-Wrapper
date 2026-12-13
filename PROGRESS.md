@@ -80,6 +80,21 @@ validation remain pending.
   `~/.omlx/splash-control/launcher`; no oMLX settings or PATH configuration
   were changed by the push.
 
+## oMLX rc2 and per-model Splash launch overrides
+
+- Installed official oMLX 0.8.6rc2 and verified its app, server, and reviewed
+  launcher fingerprints. Splash remains the Homebrew 1.8.1 engine.
+- Added checkpoint-bound KV format, state format, activation precision,
+  cached-state precision, and ANE prefill controls. Auto inherits upstream.
+  These options apply to the next model launch, not to requests sent to an
+  already-loaded child. Forced INT8 activations are not offered by Splash 1.8.1.
+- Two one-model Qwen4 load/inference/unload cycles passed. See the
+  [compatibility matrix](docs/compatibility.md) for the exact combinations and
+  evidence limits. Gate F remains open.
+- The previous oMLX bundle, settings snapshots, and wrapper files are backed
+  up locally under `~/.omlx/splash-control/backups/omlx-rc2.wUAifj`.
+- Verified the five controls in the installed wrapper's Memory tab.
+
 ## Model lifecycle and context follow-up
 
 - The native app morphs the selected model's rightmost Load/Unload icon into

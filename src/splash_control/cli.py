@@ -16,6 +16,7 @@ from . import operations
 from .catalog import CatalogError
 from .metadata import MetadataError
 from .resolver import ResolutionError
+from .runtime_options import RUNTIME_CHOICES, model_runtime_options, runtime_arguments
 
 EXIT_OK = 0
 EXIT_GENERIC = 1
@@ -214,6 +215,13 @@ def _add_policy(parser: argparse.ArgumentParser) -> None:
         help="Request a fully resident PLE table after safety checks.",
     )
     parser.set_defaults(ple="inherit")
+    for key, choices in RUNTIME_CHOICES.items():
+        parser.add_argument(
+            "--" + key.replace("_", "-"), choices=choices,
+            help="Inherit oMLX by default; explicit values apply on the next Splash launch."
+            if key != "activations"
+            else "auto inherits oMLX; engine-auto lets Splash use INT8 where supported (never forces INT8).",
+        )
 
 
 def _configure_command(parser: argparse.ArgumentParser, name: str) -> None:
@@ -323,12 +331,19 @@ def extension_help_lines(program: str = "omlx", unavailable: frozenset[str] = fr
     return tuple(lines)
 
 
+def _runtime_overrides(namespace: argparse.Namespace) -> dict[str, str]:
+    return {key: value for key in RUNTIME_CHOICES if (value := getattr(namespace, key, None)) is not None}
+
+
 def _overrides(namespace: argparse.Namespace) -> dict[str, Any]:
     values: dict[str, Any] = {}
     if namespace.expert_memory != "inherit":
         values["expert_memory"] = namespace.expert_memory
     if namespace.ple != "inherit":
         values["ple"] = namespace.ple
+    runtime = _runtime_overrides(namespace)
+    if runtime:
+        values["runtime"] = runtime
     return values
 
 
@@ -358,6 +373,7 @@ def _human_inspection(result: ModelInspection) -> str:
     metadata = result.metadata
     policy = result.policy
     additions = " ".join(policy.argument_additions) or "(none)"
+    flags, omissions = runtime_arguments(result.runtime_overrides)
     return "\n".join(
         [
             f"Model: {result.entry.model_id}",
@@ -367,6 +383,8 @@ def _human_inspection(result: ModelInspection) -> str:
             f"Expert: {policy.expert.effective} from {policy.expert.source}",
             f"PLE: {policy.ple.effective} from {policy.ple.source}",
             f"Splash additions: {additions}",
+            f"Splash runtime override flags: {' '.join(flags) or '(none)'}",
+            *[f"Omit inherited flag: {flag}" for flag in omissions],
             *[f"Warning: {warning}" for warning in result.warnings + policy.warnings],
         ]
     )
@@ -408,6 +426,17 @@ def _serve_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[
     if namespace.dry_run:
         return _inspect_command(namespace, context)
     context.require_managed_connection()
+    overrides = _overrides(namespace)
+    if "runtime" in overrides:
+        loaded = context.config(required=True)
+        assert loaded is not None
+        if (model_runtime_options(loaded.document, namespace.model, overrides["runtime"])
+                != model_runtime_options(loaded.document, namespace.model)):
+            raise CLIError(
+                "runtime_requires_saved_policy",
+                "oMLX cannot apply transient per-request Splash options; dry-run or save the policy first.",
+                EXIT_STATE,
+            )
     activation: dict[str, Any] | None = None
     if namespace.auto_activate:
         activation = operations.activate_for_load(
@@ -420,7 +449,7 @@ def _serve_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[
         _require_live_wrapper(context)
     try:
         result = operations.checked_load(
-            context, namespace.model, _overrides(namespace), namespace.timeout,
+            context, namespace.model, overrides, namespace.timeout,
             reload=namespace.reload, assign_splash=namespace.assign_splash,
         )
     except (ValueError, RuntimeError, OSError) as exc:
@@ -592,6 +621,7 @@ def _dispatch(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, 
                 namespace.approve_inheritance,
                 namespace.expected_fingerprint,
                 namespace.reset,
+                _runtime_overrides(namespace),
             )
         else:
             loaded = context.config()

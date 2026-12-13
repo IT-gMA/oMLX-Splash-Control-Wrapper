@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -13,6 +13,7 @@ from .catalog import (
     load_model_settings,
     parse_catalog_document,
     resolve_file_settings,
+    uses_splash_route,
 )
 from .client import ClientError, OMLXClient
 from .metadata import (
@@ -22,6 +23,7 @@ from .metadata import (
     validate_checkpoint_provenance,
 )
 from .resolver import PolicyResolution, resolve_policy
+from .runtime_options import QWEN4_ARCHITECTURES, model_runtime_options, runtime_arguments, validate_runtime_architecture
 
 MAX_GLOBAL_SETTINGS_BYTES = 8 * 1024 * 1024
 
@@ -37,14 +39,21 @@ class ModelInspection:
     policy: PolicyResolution
     catalog_source: str
     warnings: tuple[str, ...] = ()
+    runtime_overrides: dict[str, str] = field(default_factory=dict)
+    runtime_nvfp4_supported: bool = False
 
     def to_dict(self) -> dict[str, Any]:
+        flags, omissions = runtime_arguments(self.runtime_overrides)
         return {
             "model": self.entry.to_dict(),
             "metadata": self.metadata.to_dict(),
             "policy": self.policy.to_dict(),
             "catalog_source": self.catalog_source,
             "warnings": list(self.warnings),
+            "runtime_overrides": self.runtime_overrides,
+            "runtime_arguments": list(flags),
+            "runtime_omissions": list(omissions),
+            "runtime_nvfp4_supported": self.runtime_nvfp4_supported,
         }
 
 
@@ -173,6 +182,11 @@ def inspect_model(
         models = (companion_config or {}).get("models", {})
         if model_id not in models and not overrides:
             companion_config = {"models": {model_id: {"checkpoint_fingerprint": metadata.fingerprint}}}
+    runtime = model_runtime_options(companion_config or {}, model_id, (overrides or {}).get("runtime"))
+    splash_route = uses_splash_route(metadata.format, model_settings)
+    if runtime and not splash_route:
+        raise InspectionError("runtime overrides require an eligible Splash model")
+    validate_runtime_architecture(runtime, metadata.architecture)
     policy = resolve_policy(
         model_id=model_id,
         metadata=metadata,
@@ -190,4 +204,6 @@ def inspect_model(
         policy=policy,
         catalog_source=catalog_source,
         warnings=tuple(warnings),
+        runtime_overrides=runtime,
+        runtime_nvfp4_supported=splash_route and metadata.architecture in QWEN4_ARCHITECTURES,
     )

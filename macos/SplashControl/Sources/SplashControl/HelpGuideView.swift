@@ -69,6 +69,18 @@ enum HelpGuide {
             ]
         ),
         HelpTopic(
+            id: "launch-overrides",
+            title: "Splash launch overrides",
+            systemImage: "slider.horizontal.3",
+            body: [
+                "Select a model and open Memory → Splash launch overrides. All fields default to Auto, which leaves oMLX’s launch arguments and Splash defaults unchanged. Save for next load or choose Apply & Reload to restart the loaded model through oMLX. These controls configure the Splash child at launch, not individual inference requests.",
+                "KV cache format: BF16, INT8, or NVFP4 on Qwen4. State format: FP32 or BF16 for recurrent-state storage. Cached states: Exact keeps recurrent states in their state format without cache quantization; INT8 quantizes the cached states.",
+                "Activation precision: choose BF16 or Splash Auto (eligible INT8). Splash does not expose forced INT8; its own Auto uses INT8 only where supported. The separate wrapper Auto retains oMLX’s existing choice.",
+                "ANE prefill: No uses GPU-only prefill. Yes allows Splash to use the Neural Engine when it supports the model and judges it useful; it does not force ANE use.",
+                "Use Preview resolution or Launch CLI to check explicit flags and any upstream ANE-disable flag that the override removes. A launch receipt verifies argument forwarding, not precision-specific speed, memory residency, or ANE use.",
+            ]
+        ),
+        HelpTopic(
             id: "lifecycle",
             title: "Load, reload, and unload",
             systemImage: "play.circle",
@@ -77,7 +89,7 @@ enum HelpGuide {
                 "First load without a custom policy binds the exact checkpoint fingerprint and adds no memory-policy flags. A fresh wrapper launch receipt plus oMLX's loaded status are both required before a load is reported successful.",
                 "If another real inference model is loaded or loading, Load is blocked and the blocking model is listed with Stop & Unload. Virtual utilities such as MarkItDown never block. A loaded model that is hidden from the sidebar (for example after losing eligibility) can still be unloaded from the recovery panel in the detail area. Nothing is ever unloaded automatically.",
                 "Unload asks oMLX to stop active requests for that exact model and release its memory. Unload stays available for already-loaded models even if their eligibility changes.",
-                "Context, sampling, and Splash child supervision remain with oMLX. Splash Control preserves the launch arguments oMLX supplies and only adds compatible `--expert-memory` / `--ple-memory` flags.",
+                "Context, sampling, and Splash child supervision remain with oMLX. The companion preserves protected launch arguments and changes the allowed runtime flags only for explicit Splash launch overrides.",
             ]
         ),
         HelpTopic(

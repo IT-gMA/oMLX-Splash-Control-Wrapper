@@ -21,6 +21,7 @@ from .contracts import verify_engine
 from .launcher import LaunchError, LaunchPlan, _validate_real_binary, plan_launch, require_flag_value
 from .metadata import MetadataError, inspect_checkpoint, validate_checkpoint_provenance
 from .resolver import resolve_policy
+from .runtime_options import runtime_arguments, runtime_options, validate_runtime_architecture
 from .service import _load_global_settings, _model_roots
 
 
@@ -131,7 +132,10 @@ def saved_launch(launcher: Path, arguments: tuple[str, ...], document: dict, hom
         raise LaunchError("full residency needs a verified memory-fit assessment")
     if any(feature.requested and feature.capability == "unknown" for feature in (policy.expert, policy.ple)):
         raise LaunchError("managed policy has an unverified capability")
-    plan = plan_launch(launcher, arguments, real_splash_path=real, argument_additions=policy.argument_additions)
+    runtime_overrides = runtime_options(options.get("runtime"))
+    validate_runtime_architecture(runtime_overrides, metadata.architecture)
+    plan = plan_launch(launcher, arguments, real_splash_path=real, argument_additions=policy.argument_additions,
+                       runtime_overrides=runtime_overrides)
     budget = forwarded_int(arguments, "--max-memory")
     draft = Path(require_flag_value(arguments, "--draft-model"))
     if policy.argument_additions:
@@ -146,7 +150,10 @@ def saved_launch(launcher: Path, arguments: tuple[str, ...], document: dict, hom
             raise LaunchError("known checkpoint weights exceed the upstream budget")
         if not draft.is_absolute():
             raise LaunchError("upstream draft path is not absolute")
+    flags, omissions = runtime_arguments(runtime_overrides)
     write_receipt(runtime, model, {"schema_version": 1, "phase": "before_exec", "recorded_at": time.time(),
             "checkpoint_fingerprint": metadata.fingerprint, "policy": list(plan.argument_additions),
+            "runtime_overrides": runtime_overrides,
+            "runtime_arguments": list(flags), "runtime_omissions": list(omissions),
             "forwarded_budget_bytes": budget, "pid": os.getpid()})
     return plan

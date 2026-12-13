@@ -144,8 +144,9 @@ def _read_json_object(path: Path) -> dict[str, Any]:
 
 def load_model_settings(path: str | Path) -> dict[str, Any]:
     document = _read_json_object(Path(path).expanduser())
-    if document.get("version") != 3 or not isinstance(document.get("models"), dict):
-        raise CatalogError("model_settings.json must use schema version 3 with a models object")
+    version = document.get("version")
+    if type(version) is not int or version not in {3, 4} or not isinstance(document.get("models"), dict):
+        raise CatalogError("model_settings.json must use schema version 3 or 4 with a models object")
     return document
 
 

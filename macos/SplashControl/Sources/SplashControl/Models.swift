@@ -102,6 +102,67 @@ struct CapabilitySummary {
     }
 }
 
+struct SplashRuntimeOverrides: Equatable, Sendable {
+    enum Field: String, CaseIterable, Sendable {
+        case kvFormat = "kv_format"
+        case stateFormat = "state_format"
+        case activations
+        case cachedStates = "cached_states"
+        case anePrefill = "ane_prefill"
+
+        var title: String {
+            switch self {
+            case .kvFormat: "KV cache format"
+            case .stateFormat: "State format"
+            case .activations: "Activation precision"
+            case .cachedStates: "Cached states"
+            case .anePrefill: "ANE prefill"
+            }
+        }
+
+        var choices: [String] {
+            switch self {
+            case .kvFormat: ["auto", "bf16", "int8", "nvfp4"]
+            case .stateFormat: ["auto", "fp32", "bf16"]
+            case .activations: ["auto", "bf16", "engine-auto"]
+            case .cachedStates: ["auto", "exact", "int8"]
+            case .anePrefill: ["auto", "yes", "no"]
+            }
+        }
+
+        static func label(_ value: String) -> String {
+            switch value {
+            case "engine-auto": "Splash Auto (eligible INT8)"
+            case "auto", "exact", "yes", "no": value.capitalized
+            default: value.uppercased()
+            }
+        }
+    }
+
+    private var explicit: [Field: String] = [:]
+
+    init(_ value: Any? = nil) {
+        let values = value as? [String: String] ?? [:]
+        for field in Field.allCases {
+            if let value = values[field.rawValue] { self[field] = value }
+        }
+    }
+
+    subscript(_ field: Field) -> String {
+        get { explicit[field] ?? "auto" }
+        set { explicit[field] = newValue != "auto" && field.choices.contains(newValue) ? newValue : nil }
+    }
+
+    func arguments(replacing saved: Self = .init()) -> [String] {
+        Field.allCases.flatMap { field -> [String] in
+            let value = self[field]
+            guard value != "auto" || saved[field] != "auto" else { return [] }
+            return ["--" + field.rawValue.replacingOccurrences(of: "_", with: "-"), value]
+        }
+    }
+
+}
+
 struct PolicySummary {
     let expertEffective: String
     let expertSource: String
@@ -140,6 +201,9 @@ struct InspectionSummary {
     let moe: CapabilitySummary
     let ple: CapabilitySummary
     let policy: PolicySummary
+    let runtimeArguments: [String]
+    let runtimeOmissions: [String]
+    let runtimeNVFP4Supported: Bool
 
     static func parse(_ object: [String: Any]) -> InspectionSummary? {
         guard let metadata = object["metadata"] as? [String: Any],
@@ -157,7 +221,10 @@ struct InspectionSummary {
             pleBytes: (metadata["ple_table_bytes"] as? NSNumber)?.int64Value,
             moe: CapabilitySummary(metadata["moe"]),
             ple: CapabilitySummary(metadata["ple"]),
-            policy: PolicySummary(policy)
+            policy: PolicySummary(policy),
+            runtimeArguments: object["runtime_arguments"] as? [String] ?? [],
+            runtimeOmissions: object["runtime_omissions"] as? [String] ?? [],
+            runtimeNVFP4Supported: object["runtime_nvfp4_supported"] as? Bool == true
         )
     }
 }

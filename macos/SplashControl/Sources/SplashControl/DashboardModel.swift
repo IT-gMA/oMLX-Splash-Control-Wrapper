@@ -55,6 +55,8 @@ final class DashboardModel: ObservableObject {
     @Published var expertPercent = 70.0
     @Published var fixedMemory = "12G"
     @Published var pleMode = "Inherit"
+    @Published var runtimeOverrides = SplashRuntimeOverrides()
+    private var savedRuntimeOverrides = SplashRuntimeOverrides()
     var savedExpertArgument: String?
     var savedPleArgument: String?
     var savedInheritanceApproved = false
@@ -206,7 +208,8 @@ final class DashboardModel: ObservableObject {
         return CoreCommand.dryRun(
             model: model.id,
             expert: expertArgument,
-            ple: pleArgument
+            ple: pleArgument,
+            runtimeArguments: runtimeOverrides.arguments(replacing: savedRuntimeOverrides)
         )
     }
 
@@ -232,6 +235,7 @@ final class DashboardModel: ObservableObject {
         expertArgument != savedExpertArgument
             || pleArgument != savedPleArgument
             || inheritanceApproved != savedInheritanceApproved
+            || runtimeOverrides != savedRuntimeOverrides
     }
 
     func loadConfirmationMessage(for target: ModelSummary) -> String {
@@ -295,6 +299,8 @@ final class DashboardModel: ObservableObject {
             if ple == "on" || ple == "auto" { self.pleMode = "Enabled" }
             if ple == "off" { self.pleMode = "Disabled" }
             self.inheritanceApproved = (saved["inherit_approved"] as? Bool) == true
+            self.runtimeOverrides = SplashRuntimeOverrides(saved["runtime"])
+            self.savedRuntimeOverrides = self.runtimeOverrides
             self.savedExpertArgument = self.expertArgument
             self.savedPleArgument = self.pleArgument
             self.savedInheritanceApproved = self.inheritanceApproved
@@ -310,6 +316,8 @@ final class DashboardModel: ObservableObject {
         savedExpertArgument = nil
         savedPleArgument = nil
         savedInheritanceApproved = false
+        runtimeOverrides = SplashRuntimeOverrides()
+        savedRuntimeOverrides = SplashRuntimeOverrides()
     }
 
     func dryRun() async {
@@ -396,6 +404,7 @@ final class DashboardModel: ObservableObject {
         if pleArgument == "on" { args.append("--ple-ssd-offload") }
         if pleArgument == "off" { args.append("--no-ple-ssd-offload") }
         if inheritanceApproved { args.append("--approve-inheritance") }
+        if !reset { args += runtimeOverrides.arguments(replacing: savedRuntimeOverrides) }
         await perform { bridge in
             let result = try await bridge.run(CoreCommand(arguments: args))
             self.settingsFingerprint = result["fingerprint"] as? String
@@ -403,10 +412,12 @@ final class DashboardModel: ObservableObject {
                 self.savedExpertArgument = nil
                 self.savedPleArgument = nil
                 self.savedInheritanceApproved = false
+                self.savedRuntimeOverrides = SplashRuntimeOverrides()
             } else {
                 self.savedExpertArgument = self.expertArgument
                 self.savedPleArgument = self.pleArgument
                 self.savedInheritanceApproved = self.inheritanceApproved
+                self.savedRuntimeOverrides = self.runtimeOverrides
             }
             self.feedback = reset ? "Companion override removed." : "Saved for the next load."
             if reload {

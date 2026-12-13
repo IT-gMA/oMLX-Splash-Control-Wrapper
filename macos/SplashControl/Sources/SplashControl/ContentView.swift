@@ -688,6 +688,30 @@ private struct MemoryView: View {
             .pickerStyle(.segmented)
             .disabled(model.inspection?.ple.state != "supported" || model.busy)
 
+            Divider()
+            SectionHeader(
+                title: "Splash launch overrides",
+                subtitle: "Per model, applied on the next Load or Reload. Auto keeps the upstream behavior."
+            )
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(SplashRuntimeOverrides.Field.allCases, id: \.self) { field in
+                    Picker(field.title, selection: Binding(
+                        get: { model.runtimeOverrides[field] },
+                        set: { model.runtimeOverrides[field] = $0 }
+                    )) {
+                        ForEach(runtimeChoices(for: field), id: \.self) { option in
+                            Text(SplashRuntimeOverrides.Field.label(option)).tag(option)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 380, alignment: .leading)
+                }
+                Text("NVFP4 KV cache requires Qwen4. Splash Auto can use INT8 activations where supported; forcing INT8 is unavailable. ANE Yes permits Splash to select eligible prefill work.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .disabled(model.inspection == nil || model.settingsFingerprint == nil || model.busy)
+
             if let inspection = model.inspection {
                 Divider()
                 SectionHeader(title: "Resolved preview", subtitle: "Requested and effective values remain separate")
@@ -703,6 +727,7 @@ private struct MemoryView: View {
                     ("PLE policy", "\(inspection.policy.pleEffective) from \(inspection.policy.pleSource)"),
                     ("Forwarded", inspection.policy.additions.isEmpty ? "No memory flags" : inspection.policy.additions.joined(separator: " ")),
                 ])
+                RuntimeOverridePreview(inspection: inspection)
                 ForEach(inspection.policy.warnings, id: \.self) { warning in
                     Label(warning, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
@@ -740,6 +765,27 @@ private struct MemoryView: View {
             if let feedback = model.feedback {
                 Text(feedback).font(.callout).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func runtimeChoices(for field: SplashRuntimeOverrides.Field) -> [String] {
+        guard field == .kvFormat,
+              model.runtimeOverrides[field] != "nvfp4",
+              model.inspection?.runtimeNVFP4Supported != true
+        else { return field.choices }
+        return field.choices.filter { $0 != "nvfp4" }
+    }
+}
+
+private struct RuntimeOverridePreview: View {
+    let inspection: InspectionSummary
+
+    var body: some View {
+        if !inspection.runtimeArguments.isEmpty || !inspection.runtimeOmissions.isEmpty {
+            KeyValueGrid(items: [
+                ("Launch overrides", inspection.runtimeArguments.isEmpty ? "None" : inspection.runtimeArguments.joined(separator: " ")),
+                ("Remove upstream flags", inspection.runtimeOmissions.isEmpty ? "None" : inspection.runtimeOmissions.joined(separator: " ")),
+            ])
         }
     }
 }
@@ -813,6 +859,7 @@ private struct LaunchView: View {
                     ("PLE source", inspection.policy.pleSource),
                     ("Forwarded flags", inspection.policy.additions.joined(separator: " ")),
                 ])
+                RuntimeOverridePreview(inspection: inspection)
             }
         }
     }

@@ -16,6 +16,7 @@ from .config import save_config
 from .contracts import verify_engine
 from .managed import receipt_path
 from .resolver import resolve_policy
+from .runtime_options import model_runtime_options
 from .service import _load_global_settings, inspect_model
 
 
@@ -141,7 +142,9 @@ def receipt(context, model):
     if path.stat().st_size > 32_768:
         raise ValueError("launch observation exceeds limit")
     value = json.loads(path.read_bytes())
-    allowed = ("phase", "recorded_at", "checkpoint_fingerprint", "policy", "forwarded_budget_bytes", "pid")
+    allowed = ("phase", "recorded_at", "checkpoint_fingerprint", "policy", "runtime_overrides",
+               "runtime_arguments", "runtime_omissions",
+               "forwarded_budget_bytes", "pid")
     return {key: value.get(key) for key in allowed}
 
 
@@ -184,11 +187,13 @@ def checked_load(context, model, overrides, timeout, *, reload=False, assign_spl
         assert_no_other_models(client, model)
         result = _load_target(context, client, model, loaded, assign_splash)
         needs_assignment = not uses_splash_route(result.entry.model_format, result.entry.settings)
+        runtime = model_runtime_options(loaded.document, model)
         if overrides:
             requested = resolve_policy(model_id=model, metadata=result.metadata,
                                        model_settings={**result.entry.settings, "external_engine": "splash"},
                                        companion_config=loaded.document, overrides=overrides)
-            if requested.argument_additions != result.policy.argument_additions:
+            if (requested.argument_additions != result.policy.argument_additions
+                    or model_runtime_options(loaded.document, model, overrides.get("runtime")) != runtime):
                 raise ValueError("this oMLX load API cannot bind a transient override to one child; dry-run or save the policy first")
         if result.entry.loaded and not reload:
             if needs_assignment:
@@ -233,10 +238,12 @@ def checked_load(context, model, overrides, timeout, *, reload=False, assign_spl
         actual = [r for r in client.models()["models"] if r.get("id") == model and r.get("loaded") is True]
         if (not actual or not event or event["checkpoint_fingerprint"] != result.metadata.fingerprint
                 or not isinstance(event["recorded_at"], (int, float)) or event["recorded_at"] < started
-                or event["policy"] != list(result.policy.argument_additions)):
+                or event["policy"] != list(result.policy.argument_additions)
+                or (event.get("runtime_overrides") or {}) != runtime):
             raise ValueError("load returned without fresh wrapper and catalog evidence; inspect the dashboard")
         return {"schema_version": 1, "state": "loaded", "model_id": model, "launch": event,
                 "requested_arguments": list(result.policy.argument_additions),
+                "runtime_overrides": runtime,
                 "runtime_residency_verified": False}
 
 
@@ -276,6 +283,7 @@ def save_preferences(
     inherit,
     fingerprint,
     reset,
+    runtime_overrides=None,
 ):
     loaded = context.config(required=True)
     if loaded.fingerprint != fingerprint:
@@ -284,11 +292,14 @@ def save_preferences(
     if reset:
         choices.pop(model, None)
     else:
+        runtime = model_runtime_options(loaded.document, model, runtime_overrides)
         proposed = {
             "expert_memory": expert,
             "ple": ple,
             "inherit_approved": inherit,
         }
+        if runtime:
+            proposed["runtime"] = runtime
         choices[model] = proposed
         result = inspect_model(model, home=context.omlx_home, client=context.client(),
                                companion_config=loaded.document, require_live_discovery=True)

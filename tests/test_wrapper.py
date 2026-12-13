@@ -73,6 +73,22 @@ class WrapperTests(unittest.TestCase):
         plan = self.plan(*self.arguments, "--ple-memory", "off")
         self.assertEqual(plan.argument_additions, ("--expert-memory", "70"))
 
+    def test_saved_runtime_uses_rc2_settings_and_records_effective_launch_overrides(self):
+        path = self.home / "model_settings.json"
+        settings = json.loads(path.read_bytes())
+        settings["version"] = 4
+        path.write_text(json.dumps(settings))
+        requested = {"kv_format": "nvfp4", "ane_prefill": "yes"}
+        self.preferences["models"][self.model]["runtime"] = requested
+        plan = self.plan(*self.arguments, "--kv-format=int8", "--disable-ane")
+        self.assertEqual(plan.argv[1 : 1 + len(self.arguments)], self.arguments)
+        self.assertNotIn("--disable-ane", plan.argv)
+        receipt = json.loads(receipt_path(self.runtime, self.model).read_bytes())
+        self.assertEqual(receipt["runtime_overrides"], requested)
+        self.assertEqual(receipt["runtime_arguments"], ["--kv-format", "nvfp4"])
+        self.assertEqual(receipt["runtime_omissions"], ["--disable-ane"])
+        self.assertEqual(json.loads(path.read_bytes()), settings)
+
     def test_unmanaged_launch_and_non_serve_preserve_arguments(self):
         self.preferences["models"].clear()
         self.assertEqual(self.plan("serve", "--help").argv, (str(self.real), "serve", "--help"))

@@ -21,6 +21,13 @@ DIGESTS = {
     SPLASH: "fd244925e609ca224d2f129ba1ef8a7e7ccabab90fcdb9ca7d218e2dc4e5d972",
 }
 OFFICIAL_COMMANDS = frozenset({"start", "stop", "restart", "serve", "launch", "diagnose", "cluster"})
+OMLX_RELEASE_DIGEST_OVERRIDES = {
+    "0.8.6rc1": {},
+    "0.8.6rc2": {
+        PARSER: "f64388df88b4500013d18fe2fc5a86152f4e204f06ef3829782fdb61efc19ebe",
+        ENGINE: "9f320d465694465c9abb829e88bd5940a41d8c654cbf3b96693baa4772e6c543",
+    },
+}
 SPLASH_RELEASE_DIGEST_OVERRIDES = {
     "1.8.0": {},
     "1.8.1": {
@@ -44,7 +51,10 @@ def verified_commands(official: Path) -> frozenset[str] | None:
         same = official.samefile(OFFICIAL)
     except OSError:
         same = False
-    if same and all(matches(path, DIGESTS[path]) for path in (OFFICIAL, PARSER)):
+    if same and matches(OFFICIAL, DIGESTS[OFFICIAL]) and any(
+        matches(PARSER, overrides.get(PARSER, DIGESTS[PARSER]))
+        for overrides in OMLX_RELEASE_DIGEST_OVERRIDES.values()
+    ):
         return OFFICIAL_COMMANDS
     return None
 
@@ -54,9 +64,12 @@ def verify_engine(real: Path) -> None:
     if not real.is_file() or not SPLASH.is_file() or not os.path.samefile(real, SPLASH):
         raise ValueError("real Splash differs from the reviewed installation")
     versions = installed_versions()
-    overrides = SPLASH_RELEASE_DIGEST_OVERRIDES.get(versions.get("splash"))
-    if versions.get("omlx") != "0.8.6rc1" or overrides is None:
+    omlx = versions.get("omlx")
+    splash = versions.get("splash")
+    omlx_overrides = OMLX_RELEASE_DIGEST_OVERRIDES.get(omlx)
+    splash_overrides = SPLASH_RELEASE_DIGEST_OVERRIDES.get(splash)
+    if omlx_overrides is None or splash_overrides is None or (omlx == "0.8.6rc2" and splash != "1.8.1"):
         raise ValueError("installed upstream version pair requires compatibility review")
-    reviewed = {**DIGESTS, **overrides}
+    reviewed = {**DIGESTS, **omlx_overrides, **splash_overrides}
     if not all(matches(path, digest) for path, digest in reviewed.items() if path not in {PARSER, OFFICIAL}):
         raise ValueError("installed integration or executable changed since compatibility review")

@@ -4,8 +4,8 @@
 
 | Component | Installed | Verified commit/tag | Status |
 | --- | --- | --- | --- |
-| oMLX app | `0.8.6rc1` | `v0.8.6rc1`, `9f86abb63f5c23066933cc9a96e0f35e4b3c40c7` | Live companion activation and lifecycle verified locally |
-| Splash | `1.8.0` | `1.8.0`, `9075511356aaa9e16cd5efcc52b75aff50b16e06` | Live wrapped child integration verified locally |
+| oMLX app | `0.8.6rc2` | `v0.8.6rc2`, `640b13b8636de7cfcf0ec0ec9ab467dc4537f99f` | Live load, inference and unload verified with Splash 1.8.1 |
+| Splash | `1.8.1` | `1.8.1`, `2589261feaeb32d6b50e64ae95ca90ea1c9f4e4d` | Live wrapped child integration verified with oMLX rc1; see [compatibility](compatibility.md) for pair-specific evidence |
 | macOS | `27.2.1` | Apple arm64 | Discovered |
 
 ## Ownership
@@ -64,14 +64,33 @@ Protected arguments from pinned oMLX must remain present and ordered compatibly:
 - `--kv-format <inherited>`
 - inherited activation, model alias, language-only, context, max-memory, ANE, concurrency, and prefix-cache arguments
 
-The wrapper may append compatible `--expert-memory` and `--ple-memory` only when the corresponding capability is known, no upstream argument already owns the field, and the exact selected model/checkpoint is verified.
+The wrapper may append compatible `--expert-memory` and `--ple-memory` only when the corresponding capability is known, no upstream argument already owns the field, and the exact selected model/checkpoint is verified. It may override the five runtime settings below when an explicit model-bound override is present. All other arguments, including rc2's optional LoRA, sparse KV, and strict-thinking flags, are preserved.
 
 Never remove `--offline`, replace the staged model, change listen host, expose `SPLASH_API_KEY`, or freeform-forward arbitrary flags.
 
 oMLX resolves context and sampling from its model settings and the parameters
-it supports per request. The wrapper forwards oMLX’s launch arguments and
-limits its additions to expert memory and PLE. Legacy context values in
-companion preferences are ignored on read.
+it supports per request. The wrapper does not set either one. Legacy context
+values in companion preferences are ignored on read.
+
+### Model-bound Splash runtime overrides
+
+These are child-start options, not request parameters. Set them before Load
+or use an explicit Reload to apply them to an already-running model. Auto
+preserves oMLX's own launch argument, or Splash's default if oMLX omitted it.
+The wrapper does not edit the oMLX global settings to implement these controls.
+
+| Setting | Verified Splash 1.8.1 launch contract |
+| --- | --- |
+| KV cache | `--kv-format bf16\|int8\|nvfp4`; NVFP4 is only supported for verified Qwen4-35B-A3B. |
+| Recurrent state | `--state-format fp32\|bf16` |
+| Activations | `--activations bf16` forces BF16. Splash's explicit `auto` allows adaptive INT8 on eligible M5-or-later paths; no forced INT8 value exists. Inherit/Auto in the wrapper is distinct from explicitly selecting Splash's adaptive mode. |
+| Cached state | `--cached-states exact\|int8`; Exact uses the running state's precision. |
+| ANE prefill | No emits `--disable-ane`; Yes permits ANE by removing that flag, but Splash decides whether the hardware and model can use it. |
+
+oMLX estimates its memory budget before the wrapper applies a model override.
+Denser settings can increase memory use, and Splash may refuse a load that
+does not fit. The wrapper leaves the upstream context cap and memory limit
+unchanged.
 
 ## Exact Identity
 
@@ -129,7 +148,7 @@ The companion must surface stale or unavailable metrics as unknown, not zero.
 ## Metadata and Catalog Contract
 
 - oMLX discovery rows supply exact `id`, absolute `model_path`, effective `settings`, load state, and model format/type. Live discovery data is preferred over local file fallback.
-- Offline settings use schema-v3 `~/.omlx/model_settings.json`; oMLX stores the applied profile values directly in the model record. The companion checks the active profile reference and uses the already-applied values. Exposed request-time profile models need independent validation.
+- Offline settings accept the verified v3 (oMLX rc1) and v4 (oMLX rc2) `~/.omlx/model_settings.json` schemas. oMLX stores the applied profile values directly in the model record. The companion checks the active profile reference and uses the already-applied values. Exposed request-time profile models need independent validation.
 - The companion reproduces oMLX's staged SHA-1 identity exactly and accepts an optional documented split variant after `:` only when the base staged ID matches.
 - Safetensors headers are bounded to 64 MiB per shard. Tensor descriptor offsets must fit the physical data section and duplicate names are rejected.
 - GGUF accepts only v2/v3 headers within the same bounded limit. Tensor type IDs and block sizes come from verified ggml geometry; unknown quant types are retained as unknown with zero counted bytes. Store capability is `unknown` when any matching store tensor uses an unverified type.

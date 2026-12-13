@@ -11,7 +11,7 @@ struct CoreCommand: Equatable, Sendable {
         CoreCommand(arguments: ["inspect", "--model", model, "--json"])
     }
 
-    static func dryRun(model: String, expert: String?, ple: String?) -> CoreCommand {
+    static func dryRun(model: String, expert: String?, ple: String?, runtimeArguments: [String] = []) -> CoreCommand {
         var arguments = ["serve", "--model", model, "--dry-run", "--json"]
         if let expert {
             arguments += ["--moe-ssd-offload", expert]
@@ -21,7 +21,7 @@ struct CoreCommand: Equatable, Sendable {
         } else if ple == "off" {
             arguments.append("--no-ple-ssd-offload")
         }
-        return CoreCommand(arguments: arguments)
+        return CoreCommand(arguments: arguments + runtimeArguments)
     }
 
     static func load(model: String, reload: Bool = false, assignSplash: Bool = false) -> CoreCommand {

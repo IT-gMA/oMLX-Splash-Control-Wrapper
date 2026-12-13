@@ -30,10 +30,12 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _tested_record(installed_splash: str | None) -> dict[str, Any]:
-    # Keep reporting the previous reviewed pair when the Homebrew keg rolls back.
-    version = "1.8.0" if installed_splash == "1.8.0" else "1.8.1"
-    compatibility = _repo_root() / "compatibility" / f"omlx-0.8.6rc1-splash-{version}.json"
+def _tested_record(installed: dict[str, str | None]) -> dict[str, Any]:
+    splash = "1.8.0" if installed.get("splash") == "1.8.0" else "1.8.1"
+    omlx = "0.8.6rc1"
+    if installed.get("omlx") in {"0.8.6rc2", "v0.8.6rc2"} and splash == "1.8.1":
+        omlx = "0.8.6rc2"
+    compatibility = _repo_root() / "compatibility" / f"omlx-{omlx}-splash-{splash}.json"
     try:
         value = json.loads(compatibility.read_bytes())
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -221,7 +223,7 @@ def run_update_check(
 ) -> dict[str, Any]:
     cache_path = Path(cache_dir).expanduser() / "release-cache.json"
     installed = installed_versions()
-    tested = _tested_record(installed.get("splash"))
+    tested = _tested_record(installed)
     cached = _load_cache(cache_path) if offline else None
     retrieval_time = _now() if not offline else None
     fetch = fetcher or _fetch_json

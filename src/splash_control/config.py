@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 from .resolver import parse_residency
+from .runtime_options import runtime_options
 
 MAX_CONFIG_BYTES = 1024 * 1024
 _ALLOWED_TOP_LEVEL = {
@@ -24,6 +25,7 @@ _ALLOWED_POLICY_KEYS = {"expert_memory", "ple"}
 _ALLOWED_MODEL_KEYS = _ALLOWED_POLICY_KEYS | {
     "inherit_approved",
     "checkpoint_fingerprint",
+    "runtime",
 }
 _PLE_VALUES = {"inherit", "on", "auto", "off"}
 
@@ -80,6 +82,13 @@ def _validate_model(model_id: Any, model: Any) -> None:
         if key == "checkpoint_fingerprint":
             if not isinstance(policy, str) or len(policy) != 64 or any(c not in "0123456789abcdef" for c in policy):
                 raise ConfigError("invalid checkpoint fingerprint")
+        elif key == "runtime":
+            if not isinstance(policy, Mapping):
+                raise ConfigError("runtime options must be an object")
+            try:
+                runtime_options(policy)
+            except ValueError as exc:
+                raise ConfigError(str(exc)) from exc
         elif key != "inherit_approved":
             _validate_policy(key, policy)
 
