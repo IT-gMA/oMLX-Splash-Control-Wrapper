@@ -182,6 +182,89 @@ struct CoreBridgeTests {
 
     @MainActor
     @Test
+    func unsavedExpertEditsAreDetectedAndDisclosedBeforeLoad() throws {
+        let dashboard = DashboardModel()
+        let target = try fixture("acme/MoE-35B", state: "eligible", engine: "splash")
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [target])
+        dashboard.selectedID = target.id
+        dashboard.expertMode = "Percentage"
+        dashboard.expertPercent = 70
+        dashboard.savedExpertArgument = "70%"
+
+        #expect(!dashboard.hasUnsavedPolicyEdits)
+        #expect(!dashboard.loadConfirmationMessage(for: target).contains("saved for this model first"))
+
+        dashboard.expertPercent = 45
+        #expect(dashboard.hasUnsavedPolicyEdits)
+        #expect(dashboard.loadConfirmationMessage(for: target).contains("saved for this model first"))
+
+        dashboard.expertMode = "Fixed"
+        dashboard.fixedMemory = "8G"
+        #expect(dashboard.expertArgument == "8G")
+        #expect(dashboard.hasUnsavedPolicyEdits)
+
+        let other = try fixture("acme/Other-MoE", state: "eligible", engine: "splash")
+        #expect(!dashboard.loadConfirmationMessage(for: other).contains("saved for this model first"))
+    }
+
+    @MainActor
+    @Test
+    func loadSavesPendingExpertPercentageBeforeLoading() async throws {
+        let files = FileManager.default
+        let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? files.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("policy-fixture")
+        let log = directory.appendingPathComponent("calls.log")
+        let state = directory.appendingPathComponent("saved-expert.txt")
+        try "70%".write(to: state, atomically: false, encoding: .utf8)
+        try """
+        #!/bin/sh
+        printf '%s\\n' "$*" >> "\(log.path)"
+        case "$1" in
+          policy)
+            case "$*" in
+              *--moe-ssd-offload*)
+                prev=""
+                for a in "$@"; do
+                  if [ "$prev" = "--moe-ssd-offload" ]; then printf '%s' "$a" > "\(state.path)"; fi
+                  prev="$a"
+                done
+                printf '%s\\n' '{"fingerprint":"stamp-after-save"}' ;;
+              *--save*) printf '%s\\n' '{"fingerprint":"stamp-after-save"}' ;;
+              *) printf '{"fingerprint":"stamp-before","preferences":{"expert_memory":"%s","ple":"on"}}\\n' "$(cat "\(state.path)")" ;;
+            esac ;;
+          serve) printf '%s\\n' '{"state":"loaded"}' ;;
+          catalog) printf '%s\\n' '{"source":"omlx_discovery","models":[]}' ;;
+          *) printf '%s\\n' '{}' ;;
+        esac
+        """.write(to: executable, atomically: false, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+
+        let dashboard = DashboardModel(bridge: CoreBridge(executableURL: executable))
+        let target = try fixture("acme/MoE-35B", state: "eligible", engine: "splash")
+        dashboard.applyCatalog(source: "omlx_discovery", rows: [target])
+        dashboard.selectedID = target.id
+        await dashboard.inspectSelected()
+        #expect(dashboard.expertPercent == 70)
+        #expect(!dashboard.hasUnsavedPolicyEdits)
+
+        dashboard.expertPercent = 45
+        #expect(dashboard.hasUnsavedPolicyEdits)
+        await dashboard.load(target)
+
+        let calls = try String(contentsOf: log, encoding: .utf8)
+        #expect(calls.contains("--moe-ssd-offload 45%"))
+        #expect(calls.contains("serve --model acme/MoE-35B"))
+        let saveIndex = calls.range(of: "--moe-ssd-offload 45%")?.lowerBound
+        let serveIndex = calls.range(of: "serve --model acme/MoE-35B")?.lowerBound
+        #expect(saveIndex != nil && serveIndex != nil && saveIndex! < serveIndex!)
+        #expect(!dashboard.hasUnsavedPolicyEdits)
+        #expect(dashboard.errorMessage == nil)
+    }
+
+    @MainActor
+    @Test
     func sidebarShowsOnlyLiveEligibleRowsFromMixedCatalog() throws {
         let dashboard = DashboardModel()
         let rows = [

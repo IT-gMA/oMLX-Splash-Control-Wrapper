@@ -36,7 +36,7 @@ enum HelpGuide {
             systemImage: "sidebar.right",
             body: [
                 "Overview — exact ID, assigned engine, format, architecture, checkpoint path, Splash compatibility verdict, and capability evidence (routed experts / PLE table) from bounded checkpoint-header inspection.",
-                "Memory — per-field expert and PLE policy controls with a resolved preview. Save applies on the next load; changing policy for a loaded model requires an explicit reload through oMLX.",
+                "Memory — per-field expert and PLE policy controls with a resolved preview. Loading the selected model saves any unsaved Memory edits first, so the slider values are what actually load; changing policy for a loaded model requires an explicit reload through oMLX.",
                 "Runtime — read-only oMLX status, refreshed every 5 seconds only while the tab is visible. Missing metrics stay “unknown”, never zero.",
                 "Launch CLI — the resolved `omlx-splash serve` command as separate argv values (no shell interpolation), with copy and dry-run actions.",
                 "Integration — local Doctor checks, model refresh, and an explicit upstream-release check. Doctor and Refresh stay reachable even when no model is selected.",

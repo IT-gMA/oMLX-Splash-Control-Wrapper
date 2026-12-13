@@ -67,7 +67,11 @@ struct ContentView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { action in
-            Text(action.message)
+            if case .load(let target) = action {
+                Text(model.loadConfirmationMessage(for: target))
+            } else {
+                Text(action.message)
+            }
         }
     }
 
@@ -711,6 +715,14 @@ private struct MemoryView: View {
             }
             Toggle("Use this model’s saved oMLX memory preferences", isOn: $model.inheritanceApproved)
                 .disabled(model.settingsFingerprint == nil || model.busy)
+            if model.hasUnsavedPolicyEdits {
+                Label(
+                    "Unsaved changes — Load, Save, and Apply & Reload will use these values.",
+                    systemImage: "exclamationmark.circle"
+                )
+                .font(.callout)
+                .foregroundStyle(.orange)
+            }
             HStack {
                 Button("Save for next load") { Task { await model.save() } }
                 Button("Reset companion override") { Task { await model.save(reset: true) } }

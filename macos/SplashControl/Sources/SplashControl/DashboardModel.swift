@@ -38,6 +38,9 @@ final class DashboardModel: ObservableObject {
     @Published var expertPercent = 70.0
     @Published var fixedMemory = "12G"
     @Published var pleMode = "Inherit"
+    var savedExpertArgument: String?
+    var savedPleArgument: String?
+    var savedInheritanceApproved = false
     @Published var activeTab = "Overview"
     @Published var confirmation: ModelAction?
     @Published var blockingModels: [ModelSummary] = []
@@ -186,6 +189,20 @@ final class DashboardModel: ObservableObject {
         }
     }
 
+    var hasUnsavedPolicyEdits: Bool {
+        expertArgument != savedExpertArgument
+            || pleArgument != savedPleArgument
+            || inheritanceApproved != savedInheritanceApproved
+    }
+
+    func loadConfirmationMessage(for target: ModelSummary) -> String {
+        var message = ModelAction.load(target).message
+        if target.id == selectedID, hasUnsavedPolicyEdits {
+            message += " Your current Memory settings will be saved for this model first."
+        }
+        return message
+    }
+
     func refreshModels() async {
         let generation = catalogGeneration + 1
         catalogGeneration = generation
@@ -242,6 +259,9 @@ final class DashboardModel: ObservableObject {
             if ple == "on" || ple == "auto" { self.pleMode = "Enabled" }
             if ple == "off" { self.pleMode = "Disabled" }
             self.inheritanceApproved = (saved["inherit_approved"] as? Bool) == true
+            self.savedExpertArgument = self.expertArgument
+            self.savedPleArgument = self.pleArgument
+            self.savedInheritanceApproved = self.inheritanceApproved
         }
     }
 
@@ -269,6 +289,12 @@ final class DashboardModel: ObservableObject {
 
     func load(_ target: ModelSummary) async {
         guard canLoad(target.id) else { return }
+        var controlsBeforeLoad: (String, Double, String, String, Bool)?
+        if target.id == selectedID, hasUnsavedPolicyEdits {
+            controlsBeforeLoad = (expertMode, expertPercent, fixedMemory, pleMode, inheritanceApproved)
+            await save()
+            guard errorMessage == nil, canLoad(target.id) else { return }
+        }
         lifecycleOperation = .loading(target.id)
         defer { lifecycleOperation = nil }
         blockingModels = []
@@ -282,6 +308,16 @@ final class DashboardModel: ObservableObject {
                 : "\(target.displayName) is loaded in oMLX."
         }
         if errorMessage == nil { await refreshModels() }
+        if let controlsBeforeLoad {
+            expertMode = controlsBeforeLoad.0
+            expertPercent = controlsBeforeLoad.1
+            fixedMemory = controlsBeforeLoad.2
+            pleMode = controlsBeforeLoad.3
+            inheritanceApproved = controlsBeforeLoad.4
+            savedExpertArgument = expertArgument
+            savedPleArgument = pleArgument
+            savedInheritanceApproved = inheritanceApproved
+        }
     }
 
     func unload(_ target: ModelSummary) async {
@@ -324,6 +360,15 @@ final class DashboardModel: ObservableObject {
         await perform { bridge in
             let result = try await bridge.run(CoreCommand(arguments: args))
             self.settingsFingerprint = result["fingerprint"] as? String
+            if reset {
+                self.savedExpertArgument = nil
+                self.savedPleArgument = nil
+                self.savedInheritanceApproved = false
+            } else {
+                self.savedExpertArgument = self.expertArgument
+                self.savedPleArgument = self.pleArgument
+                self.savedInheritanceApproved = self.inheritanceApproved
+            }
             self.feedback = reset ? "Companion override removed." : "Saved for the next load."
             if reload {
                 let reply = try await bridge.run(.load(model: model.id, reload: true, assignSplash: assignSplash))
