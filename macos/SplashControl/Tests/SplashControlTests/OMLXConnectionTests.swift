@@ -20,6 +20,8 @@ struct OMLXConnectionTests {
         ])
         #expect(report.state == .unreachable)
         #expect(report.endpoint == "http://[::1]:9123")
+        #expect(report.lifecycleAllowed)
+        #expect(!OMLXGatewayReport(["lifecycle_allowed": false]).lifecycleAllowed)
         #expect(OMLXGatewayReport([:]).state == .unavailable)
         #expect(OMLXGatewayReport([:]).endpoint == nil)
     }

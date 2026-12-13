@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from splash_control import cli, operations
-from splash_control.client import ClientError
+from splash_control.client import ClientError, OMLXEndpoint
 from splash_control.config import save_config
 from splash_control.dispatcher import main as dispatcher_main
 from splash_control.managed import write_receipt
@@ -143,20 +143,97 @@ class CLITests(unittest.TestCase):
             operations.sampling_preview(context, "EXACT MODEL")
 
     def test_connection_uses_configured_endpoint_and_verifies_health(self):
-        endpoint = {"host": "127.0.0.1", "port": 8420, "scheme": "http", "authentication": "bearer"}
+        configured_endpoint = OMLXEndpoint.local_http("127.0.0.1", 8420, "secret")
+        endpoint = configured_endpoint.to_dict()
+        namespace = cli.build_parser().parse_args(["connection", "--json"])
         for response, state in [({"status": "healthy"}, "reachable"), (None, "unreachable")]:
             with self.subTest(state=state):
-                client = SimpleNamespace(endpoint=SimpleNamespace(to_dict=lambda: endpoint),
-                                         health=lambda: response)
-                context = SimpleNamespace(client=lambda *, timeout: client)
-                self.assertEqual(cli._connection_command(context),
-                                 {"schema_version": 1, "state": state, "endpoint": endpoint})
+                client = SimpleNamespace(endpoint=configured_endpoint, health=lambda: response)
+                context = SimpleNamespace(
+                    configured_client=lambda *, timeout: client,
+                    endpoint_override=lambda: None,
+                )
+                self.assertEqual(cli._connection_command(context, namespace), {
+                    "schema_version": 1,
+                    "state": state,
+                    "endpoint": endpoint,
+                    "configured_endpoint": endpoint,
+                    "override": None,
+                    "override_present": False,
+                    "override_error": None,
+                    "lifecycle_allowed": True,
+                })
 
         def unavailable(**_kwargs):
             raise ClientError("settings unavailable")
 
-        self.assertEqual(cli._connection_command(SimpleNamespace(client=unavailable)),
-                         {"schema_version": 1, "state": "unavailable"})
+        self.assertEqual(
+            cli._connection_command(
+                SimpleNamespace(configured_client=unavailable, endpoint_override=lambda: None),
+                namespace,
+            ),
+            {
+                "schema_version": 1,
+                "state": "unavailable",
+                "endpoint": None,
+                "configured_endpoint": None,
+                "override": None,
+                "override_present": False,
+                "override_error": None,
+                "lifecycle_allowed": False,
+            },
+        )
+
+    def test_connection_override_persists_but_disables_lifecycle_actions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch.dict(os.environ, {
+                "OMLX_HOME": str(Path(temporary) / "omlx"),
+                "SPLASH_CONTROL_HOME": str(Path(temporary) / "control"),
+            }):
+                context = cli.CLIContext()
+                configured = SimpleNamespace(
+                    endpoint=OMLXEndpoint.local_http("127.0.0.1", 8000, "secret"),
+                    health=lambda: {"status": "healthy"},
+                )
+                override = OMLXEndpoint.local_http("localhost", 9123)
+                probe = SimpleNamespace(endpoint=override, health=lambda: {"status": "healthy"})
+                apply = cli.build_parser().parse_args([
+                    "connection", "--host", "localhost", "--port", "9123", "--json",
+                ])
+                with patch.object(context, "configured_client", return_value=configured), patch(
+                    "splash_control.cli.OMLXClient", return_value=probe
+                ):
+                    report = cli._connection_command(context, apply)
+
+                self.assertEqual(json.loads(context.endpoint_path.read_text()), {
+                    "host": "localhost",
+                    "port": 9123,
+                })
+                self.assertEqual(context.endpoint_path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(report["override"], {"host": "localhost", "port": 9123})
+                self.assertTrue(report["override_present"])
+                self.assertIsNone(report["override_error"])
+                self.assertEqual(report["endpoint"], override.to_dict())
+                self.assertTrue(report["configured_endpoint"])
+                self.assertFalse(report["lifecycle_allowed"])
+                self.assertEqual(report["state"], "reachable")
+
+                context.endpoint_path.write_text("{}")
+                probe = cli.build_parser().parse_args(["connection", "--json"])
+                with patch.object(context, "configured_client", return_value=configured):
+                    invalid = cli._connection_command(context, namespace=probe)
+                self.assertTrue(invalid["override_present"])
+                self.assertIn("invalid", invalid["override_error"])
+                self.assertFalse(invalid["lifecycle_allowed"])
+
+                reset = cli.build_parser().parse_args(["connection", "--reset", "--json"])
+                with patch.object(context, "configured_client", return_value=configured):
+                    restored = cli._connection_command(context, reset)
+                self.assertFalse(context.endpoint_path.exists())
+                self.assertFalse(restored["override_present"])
+                self.assertIsNone(restored["override_error"])
+                self.assertTrue(restored["lifecycle_allowed"])
+                self.assertEqual(restored["endpoint"], configured.endpoint.to_dict())
 
     def test_status_supplies_models_without_context_settings_or_legacy_receipt_values(self):
         model = "Exact Model"

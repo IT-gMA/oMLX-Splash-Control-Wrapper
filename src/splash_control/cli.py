@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
-from .client import ClientError, OMLXClient
+from .activation import _atomic_json
+from .client import ClientError, OMLXClient, OMLXEndpoint
 from .config import ConfigError, LoadedConfig, load_config
 from .service import InspectionError, ModelInspection, inspect_model
 from . import operations
@@ -98,12 +99,61 @@ class CLIContext:
             os.environ.get("SPLASH_CONTROL_HOME", self.omlx_home / "splash-control")
         ).expanduser()
         self.config_path = self.companion_home / "config.json"
+        self.endpoint_path = self.companion_home / "endpoint.json"
         self.state_root = self.companion_home / "runtime"
+        self._use_configured_endpoint = False
 
-    def client(self, *, timeout: float = 10.0) -> OMLXClient:
+    def configured_client(self, *, timeout: float = 10.0) -> OMLXClient:
         return OMLXClient.from_settings(
             self.omlx_home / "settings.json", timeout=timeout
         )
+
+    def endpoint_override(self) -> OMLXEndpoint | None:
+        if self.endpoint_path.is_symlink():
+            raise ClientError("the companion endpoint override must not be a symlink")
+        try:
+            with self.endpoint_path.open("rb") as stream:
+                raw = stream.read(1025)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise ClientError("the companion endpoint override could not be read") from exc
+        try:
+            value = json.loads(raw) if len(raw) <= 1024 else None
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            value = None
+        if not isinstance(value, dict) or value.keys() != {"host", "port"}:
+            raise ClientError("the companion endpoint override is invalid; use the configured endpoint")
+        return OMLXEndpoint.local_http(value["host"], value["port"])
+
+    def client(self, *, timeout: float = 10.0) -> OMLXClient:
+        override = None if self._use_configured_endpoint else self.endpoint_override()
+        try:
+            configured = self.configured_client(timeout=timeout)
+        except ClientError:
+            if override is None:
+                raise
+            configured = None
+        if override is None or (configured and override.base_url == configured.endpoint.base_url):
+            assert configured is not None
+            return configured
+        # An alternate loopback address can be a different process. Never send
+        # the configured oMLX API key to an address that oMLX did not configure.
+        return OMLXClient(override, timeout)
+
+    def require_managed_connection(self) -> None:
+        override = self.endpoint_override()
+        if override is not None:
+            configured = self.configured_client()
+            if override.base_url != configured.endpoint.base_url:
+                raise CLIError(
+                    "endpoint_read_only",
+                    "Lifecycle actions require the configured oMLX endpoint. Use the configured endpoint in Settings.",
+                    EXIT_STATE,
+                )
+        # Lifecycle operations must keep targeting the configured installation,
+        # even if a separate Settings process changes the override mid-command.
+        self._use_configured_endpoint = True
 
     def global_settings(self) -> dict[str, Any]:
         path = self.omlx_home / "settings.json"
@@ -230,7 +280,10 @@ def build_parser(program: str = "omlx-splash") -> argparse.ArgumentParser:
         _configure_command(child, command.name)
     catalog = subparsers.add_parser("catalog", help="List models from oMLX or offline settings.")
     _add_json(catalog)
-    connection = subparsers.add_parser("connection", help="Probe the configured local oMLX gateway.")
+    connection = subparsers.add_parser("connection", help="Probe or override the companion's local oMLX address.")
+    connection.add_argument("--host", help="Loopback address: 127.0.0.1, localhost, or ::1.")
+    connection.add_argument("--port", type=int, help="Local HTTP port (1–65535); use with --host.")
+    connection.add_argument("--reset", action="store_true", help="Remove the override and follow oMLX settings.")
     _add_json(connection)
     sampling = subparsers.add_parser(
         "sampling", help="Preview explicit sampling overrides for one exact model in live oMLX."
@@ -354,6 +407,7 @@ def _require_live_wrapper(context: CLIContext) -> None:
 def _serve_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
     if namespace.dry_run:
         return _inspect_command(namespace, context)
+    context.require_managed_connection()
     activation: dict[str, Any] | None = None
     if namespace.auto_activate:
         activation = operations.activate_for_load(
@@ -411,24 +465,65 @@ def _status_command(namespace: argparse.Namespace, context: CLIContext) -> tuple
 
 
 def _unload_command(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
+    context.require_managed_connection()
     return operations.checked_unload(context, namespace.model, stop_active=namespace.stop_active), "ok"
 
 
-def _connection_command(context: CLIContext) -> dict[str, Any]:
+def _connection_command(context: CLIContext, namespace: argparse.Namespace) -> dict[str, Any]:
+    host, port = namespace.host, namespace.port
+    if (host is None) != (port is None) or (namespace.reset and host is not None):
+        raise CLIError("invalid_endpoint_options", "pass both --host and --port, or use --reset", EXIT_USAGE)
+    if namespace.reset:
+        context.endpoint_path.unlink(missing_ok=True)
+    elif host is not None:
+        override = OMLXEndpoint.local_http(host, port)
+        context.companion_home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        _atomic_json(context.endpoint_path, {"host": host, "port": port})
+    endpoint_path = getattr(context, "endpoint_path", None)
+    override_present = bool(
+        endpoint_path is not None
+        and (endpoint_path.exists() or endpoint_path.is_symlink())
+    )
+    report: dict[str, Any] = {
+        "schema_version": 1, "state": "unavailable", "endpoint": None,
+        "configured_endpoint": None, "override": None,
+        "override_present": override_present, "override_error": None,
+        "lifecycle_allowed": False,
+    }
     try:
-        client = context.client(timeout=2.0)
+        configured = context.configured_client(timeout=2.0)
+        report["configured_endpoint"] = configured.endpoint.to_dict()
     except ClientError:
-        return {"schema_version": 1, "state": "unavailable"}
+        configured = None
+    try:
+        override = context.endpoint_override()
+        if override:
+            address = override.to_dict()
+            report["override"] = {"host": address["host"], "port": address["port"]}
+            report["override_present"] = True
+    except ClientError as exc:
+        report["override_present"] = True
+        report["override_error"] = str(exc)
+        return report
+    matches_configured = configured is not None and (
+        override is None or override.base_url == configured.endpoint.base_url
+    )
+    report["lifecycle_allowed"] = matches_configured
+    if matches_configured:
+        client = configured
+    elif override is not None:
+        client = OMLXClient(override, timeout=2.0)
+    else:
+        return report
+    assert client is not None
     try:
         health = client.health()
     except ClientError:
         health = None
     reachable = isinstance(health, dict) and health.get("status") == "healthy"
-    return {
-        "schema_version": 1,
-        "state": "reachable" if reachable else "unreachable",
-        "endpoint": client.endpoint.to_dict(),
-    }
+    report["state"] = "reachable" if reachable else "unreachable"
+    report["endpoint"] = client.endpoint.to_dict()
+    return report
 
 
 def _doctor_command(_: argparse.Namespace, context: CLIContext) -> tuple[Any, str]:
@@ -484,7 +579,7 @@ def _dispatch(namespace: argparse.Namespace, context: CLIContext) -> tuple[Any, 
     if namespace.command == "catalog":
         return operations.catalog(context), "ok"
     if namespace.command == "connection":
-        return _connection_command(context), "ok"
+        return _connection_command(context, namespace), "ok"
     if namespace.command == "sampling":
         return operations.sampling_preview(context, namespace.model), "ok"
     if namespace.command == "policy":

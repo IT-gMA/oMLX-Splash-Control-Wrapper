@@ -36,6 +36,15 @@ class OMLXEndpoint:
     base_url: str
     api_key: str = field(repr=False)
 
+    @classmethod
+    def local_http(cls, host: str, port: int, api_key: str = "") -> "OMLXEndpoint":
+        if not isinstance(host, str) or host not in _LOOPBACK_HOSTS:
+            raise ClientError("oMLX endpoint is not loopback-only; use 127.0.0.1, localhost, or ::1")
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ClientError("oMLX endpoint port must be between 1 and 65535")
+        authority = "[::1]" if host == "::1" else host
+        return cls(f"http://{authority}:{port}", api_key)
+
     def to_dict(self) -> dict[str, Any]:
         parsed = urlsplit(self.base_url)
         return {
@@ -82,15 +91,10 @@ class OMLXClient:
             (value.strip() for value in hosts if value.strip() in _LOOPBACK_HOSTS), None
         )
         port = server.get("port")
-        if host is None:
-            raise ClientError("oMLX endpoint is not loopback-only")
-        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-            raise ClientError("oMLX endpoint port is invalid")
         api_key = auth.get("api_key") if isinstance(auth, dict) else None
         if not isinstance(api_key, str):
             api_key = ""
-        authority = "[::1]" if host == "::1" else host
-        return cls(OMLXEndpoint(f"http://{authority}:{port}", api_key), timeout)
+        return cls(OMLXEndpoint.local_http(host, port, api_key), timeout)
 
     def _request(
         self, method: str, path: str, *, payload: dict[str, Any] | None = None

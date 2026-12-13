@@ -11,7 +11,7 @@ struct ModelContextMenu: View {
             Button("Unload…", systemImage: "eject") {
                 model.confirmation = .unload(target)
             }
-            .disabled(!model.catalogAvailable || model.busy || target.loading || model.pendingUnloads.contains(target.id))
+            .disabled(!model.lifecycleEndpointAllowed || !model.catalogAvailable || model.busy || target.loading || model.pendingUnloads.contains(target.id))
         } else {
             Button("Load…", systemImage: "play") {
                 model.requestLoad(target)

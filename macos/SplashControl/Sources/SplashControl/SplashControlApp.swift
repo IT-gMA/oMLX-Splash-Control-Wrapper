@@ -36,7 +36,7 @@ struct SplashControlApp: App {
         Settings {
             SettingsView(model: model)
         }
-        .windowResizability(.contentMinSize)
+        .windowResizability(.contentSize)
 
         Window("Splash Control Help", id: "help") {
             HelpGuideView()

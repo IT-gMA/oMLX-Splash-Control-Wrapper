@@ -20,51 +20,88 @@ enum AppPreferences {
 
 struct SettingsView: View {
     @ObservedObject var model: DashboardModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Form {
-            Section("Model library") {
-                Picker("Sort models by name", selection: $model.modelNameAscending) {
-                    Text("A to Z").tag(true)
-                    Text("Z to A").tag(false)
-                }
-                .pickerStyle(.segmented)
-                Toggle("Refresh library automatically on launch", isOn: $model.autoRefreshOnLaunch)
-                Text("When off, the library starts empty and Refresh loads the live catalog.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+        TabView {
+            ScrollView {
+                general
+                    .padding(16)
             }
+            .tabItem { Label("General", systemImage: "gearshape") }
 
-            Section("Inspector") {
-                Picker("Runtime polling interval", selection: $model.runtimePollSeconds) {
-                    ForEach(AppPreferences.runtimePollOptions, id: \.self) { seconds in
-                        Text("\(seconds) seconds").tag(seconds)
+            ScrollView {
+                EndpointSettingsView(model: model)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+            }
+            .tabItem { Label("Connection", systemImage: "network") }
+        }
+        .padding(12)
+        .frame(width: 540, height: 440)
+    }
+
+    private var general: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            GroupBox("Model library") {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Sort models by name") {
+                        Picker("Sort models by name", selection: $model.modelNameAscending) {
+                            Text("A to Z").tag(true)
+                            Text("Z to A").tag(false)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.segmented)
+                        .fixedSize()
                     }
+                    Toggle("Refresh library automatically on launch", isOn: $model.autoRefreshOnLaunch)
+                    Text("When off, use Refresh (⌘R) to load the catalog.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Text("Runtime status refreshes only while the Runtime tab is visible and the app is active.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Toggle("Reopen the last inspector tab", isOn: $model.reopenLastTab)
-                Text("Restores the tab you were viewing when the app last closed, instead of always opening Overview.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Section("Lifecycle") {
-                Toggle("Confirm before loading a model", isOn: $model.confirmBeforeLoad)
-                Text("Saving a Splash assignment, saving unsaved Memory settings before Load, and unloading a model always require confirmation.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            GroupBox("Inspector") {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Runtime polling interval") {
+                        Picker("Runtime polling interval", selection: $model.runtimePollSeconds) {
+                            ForEach(AppPreferences.runtimePollOptions, id: \.self) { seconds in
+                                Text("\(seconds) seconds").tag(seconds)
+                            }
+                        }
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    Text("Runtime refreshes only while its tab is visible and the app is active.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Toggle("Reopen the last inspector tab", isOn: $model.reopenLastTab)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Section("Keyboard shortcuts") {
-                LabeledContent("Settings", value: "⌘,")
-                LabeledContent("Splash Control Help", value: "⌘⌥H")
-                LabeledContent("Refresh Splash Control", value: "⌘R")
+            GroupBox("Lifecycle") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Toggle("Confirm before loading a model", isOn: $model.confirmBeforeLoad)
+                    Text("Saving a Splash assignment or unsaved Memory settings, and unloading a model, still require confirmation.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            HStack(spacing: 8) {
+                Text("Settings ⌘, · Refresh ⌘R")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Open Help", systemImage: "questionmark.circle") {
+                    openWindow(id: "help")
+                }
+                .help("Open Splash Control Help (⌘⌥H)")
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 520)
-        .padding(12)
+        .toggleStyle(.switch)
     }
 }

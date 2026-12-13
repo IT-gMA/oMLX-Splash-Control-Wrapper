@@ -65,6 +65,8 @@ this Mac and do not edit oMLX settings.
 | Reopen the last inspector tab | Off | Returns to the last tab used in a previous session instead of opening Overview. |
 | Confirm before loading a model | On | Turn off to skip routine Load confirmation. Unsaved Memory edits and a required saved Splash engine assignment still prompt. Unload and **Apply & Reload** still require confirmation. |
 
+The **Connection** tab shows the address detected from oMLX, the effective Splash Control address, reachability, and whether lifecycle actions are allowed. It can temporarily override only the companion's loopback HTTP address. The override accepts `localhost`, `127.0.0.1`, or `::1` with a port from 1 to 65535. It never changes oMLX's listener configuration. An address that differs from the detected oMLX gateway keeps Load and Unload actions disabled. **Use Automatic** removes the override and follows oMLX settings again.
+
 Press **⌘⌥H** to open Splash Control Help, where these controls are also documented.
 
 ## Memory policy

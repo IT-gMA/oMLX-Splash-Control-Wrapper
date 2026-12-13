@@ -25,9 +25,11 @@ enum OMLXRecoveryAction: Equatable {
 struct OMLXGatewayReport {
     let state: OMLXGatewayState
     let endpoint: String?
+    let lifecycleAllowed: Bool
 
     init(_ response: [String: Any]) {
         state = (response["state"] as? String).flatMap(OMLXGatewayState.init(rawValue:)) ?? .unavailable
+        lifecycleAllowed = response["lifecycle_allowed"] as? Bool ?? (state != .unavailable)
         guard let address = response["endpoint"] as? [String: Any],
               let host = address["host"] as? String,
               let port = address["port"] as? Int,
@@ -47,13 +49,15 @@ final class OMLXConnection: ObservableObject {
     @Published private(set) var appRunning = false
     @Published private(set) var isStarting = false
     @Published private(set) var error: String?
+    private var lifecycleAllowed = false
     private var appURL: URL? {
         NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID)
             .first?.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.bundleID)
     }
 
     private var recoveryAction: OMLXRecoveryAction? {
-        OMLXRecoveryAction(state: state, appRunning: appRunning)
+        guard lifecycleAllowed else { return nil }
+        return OMLXRecoveryAction(state: state, appRunning: appRunning)
     }
 
     var canRecover: Bool { !isStarting && recoveryAction != nil && appURL != nil }
@@ -96,6 +100,7 @@ final class OMLXConnection: ObservableObject {
                 guard !Task.isCancelled else { return }
                 if !isStarting {
                     apply(report)
+                    model.lifecycleEndpointAllowed = report.lifecycleAllowed
                     if state != .reachable, model.catalogAvailable {
                         model.invalidateCatalog()
                     } else if state == .reachable, previous != .reachable,
@@ -165,6 +170,7 @@ final class OMLXConnection: ObservableObject {
 
     private func apply(_ report: OMLXGatewayReport) {
         state = report.state
+        lifecycleAllowed = report.lifecycleAllowed
         endpoint = report.endpoint
         appRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty
     }

@@ -27,7 +27,7 @@ positional arguments:
     update              Check public upstream release metadata without
                         installing software.
     catalog             List models from oMLX or offline settings.
-    connection          Probe the configured local oMLX gateway.
+    connection          Probe or override the companion's local oMLX address.
     sampling            Preview explicit sampling overrides for one exact
                         model in live oMLX.
     policy              Read or save a checkpoint-bound next-load policy.
@@ -189,11 +189,15 @@ options:
 ## `connection`
 
 ```text
-usage: omlx-splash connection [-h] [--json]
+usage: omlx-splash connection [-h] [--host HOST] [--port PORT] [--reset]
+                              [--json]
 
 options:
-  -h, --help  show this help message and exit
-  --json      Emit the stable JSON envelope.
+  -h, --help   show this help message and exit
+  --host HOST  Loopback address: 127.0.0.1, localhost, or ::1.
+  --port PORT  Local HTTP port (1–65535); use with --host.
+  --reset      Remove the override and follow oMLX settings.
+  --json       Emit the stable JSON envelope.
 ```
 
 ## `policy`

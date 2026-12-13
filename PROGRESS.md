@@ -53,6 +53,33 @@ setup now registers `~/.omlx/splash-control/launcher`; direct Splash remains
 the recorded rollback path. Broader Gate F actual-residency and benchmark
 validation remain pending.
 
+## 13 December 2026 Settings handover
+
+- Completed the interrupted Settings work started in the previous session.
+- General settings now use compact native macOS tab/panel styling with no
+  clipped Lifecycle copy or oversized horizontal padding.
+- Added a Connection tab showing the detected oMLX endpoint, effective endpoint,
+  reachability, and lifecycle authorization.
+- Added owner-only loopback endpoint override/reset, atomic JSON persistence,
+  host/port validation, malformed-override diagnostics, and mismatch gating for
+  Load/Unload actions.
+- Native capture passed for the General and Connection tabs at 540×528 points;
+  the live probe showed `127.0.0.1:8000` reachable and lifecycle-allowed.
+- Added focused Python override/reset tests and retained the Swift gateway
+  lifecycle test coverage.
+- Final 105-test Python suite and 27-test Swift suite passed.
+- Generated CLI docs were synchronized and diff checked.
+- Live push completed at 13 December 2026, 14:44.
+- Replaced `/Applications/Splash Control.app` and refreshed the installed
+  companion payload under `~/.omlx/splash-control/payload`.
+- Backed up the previous app and payload at
+  `~/.omlx/splash-control/backups/live-settings-push-20261213-144408`.
+- Confirmed the live app process, strict ad hoc signature, General Settings
+  render, installed CLI connection report, and `127.0.0.1:8000` reachability.
+- Confirmed `integrations.splash_path` remains
+  `~/.omlx/splash-control/launcher`; no oMLX settings or PATH configuration
+  were changed by the push.
+
 ## Model lifecycle and context follow-up
 
 - The native app morphs the selected model's rightmost Load/Unload icon into

@@ -267,7 +267,7 @@ struct ContentView: View {
                                 busy: model.lifecycleBusy(for: selected.id)
                             )
                         }
-                        .disabled(selected.loading || model.offline || model.busy || model.pendingUnloads.contains(selected.id))
+                        .disabled(!model.lifecycleEndpointAllowed || selected.loading || model.offline || model.busy || model.pendingUnloads.contains(selected.id))
                     } else {
                         Button {
                             model.requestLoad(selected)

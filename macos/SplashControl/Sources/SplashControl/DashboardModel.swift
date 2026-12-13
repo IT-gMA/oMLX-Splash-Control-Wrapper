@@ -66,6 +66,7 @@ final class DashboardModel: ObservableObject {
     @Published private(set) var pendingUnloads: Set<String> = []
     @Published private(set) var lifecycleOperation: LifecycleOperation?
     @Published var offline = true
+    @Published var lifecycleEndpointAllowed = true
     @Published private(set) var catalogAvailable = false
     @Published var inheritanceApproved = false
     @Published var settingsFingerprint: String?
@@ -328,7 +329,7 @@ final class DashboardModel: ObservableObject {
     }
 
     func canLoad(_ modelID: String?) -> Bool {
-        guard let modelID, !offline, !busy, !pendingUnloads.contains(modelID),
+        guard let modelID, lifecycleEndpointAllowed, !offline, !busy, !pendingUnloads.contains(modelID),
               let target = models.first(where: { $0.id == modelID }) else { return false }
         return target.isSplashEligible && !target.loading
     }
@@ -359,7 +360,7 @@ final class DashboardModel: ObservableObject {
     }
 
     func unload(_ target: ModelSummary) async {
-        guard !target.isVirtual, !offline, !busy, !pendingUnloads.contains(target.id) else { return }
+        guard lifecycleEndpointAllowed, !target.isVirtual, !offline, !busy, !pendingUnloads.contains(target.id) else { return }
         lifecycleOperation = .unloading(target.id)
         defer { lifecycleOperation = nil }
         await perform { bridge in
