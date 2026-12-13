@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 @main
@@ -13,17 +14,29 @@ struct SplashControlApp: App {
         .windowStyle(.automatic)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appVisibility) {
+                Button("Hide Splash Control") { NSApp.hide(nil) }
+                    .keyboardShortcut("h", modifiers: .command)
+                // Keep the menu action without competing for the Help shortcut.
+                Button("Hide Others") { NSApp.hideOtherApplications(nil) }
+                Button("Show All") { NSApp.unhideAllApplications(nil) }
+            }
             CommandGroup(replacing: .help) {
                 Button("Splash Control Help") {
                     openWindow(id: "help")
                 }
-                .keyboardShortcut("/", modifiers: [.command, .shift])
+                .keyboardShortcut("h", modifiers: [.command, .option])
                 Button("Refresh Splash Control") {
                     Task { await model.refreshModels() }
                 }
                 .keyboardShortcut("r", modifiers: [.command])
             }
         }
+
+        Settings {
+            SettingsView(model: model)
+        }
+        .windowResizability(.contentMinSize)
 
         Window("Splash Control Help", id: "help") {
             HelpGuideView()

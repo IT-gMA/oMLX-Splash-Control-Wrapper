@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import SplashControl
 
@@ -18,7 +19,10 @@ struct SidebarTests {
             ]))
         }
 
-        let dashboard = DashboardModel()
+        let suite = "local.splash-control.sidebar-tests.\(UUID())"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dashboard = DashboardModel(defaults: defaults)
         let alpha = try row("one", "Alpha", format: "MLX", architecture: "Qwen4")
         let beta = try row("two", "Beta", format: "GGUF", architecture: "Qwen4")
         let gamma = try row("three", "Gamma", format: "MLX", architecture: "Inkling", assigned: true)

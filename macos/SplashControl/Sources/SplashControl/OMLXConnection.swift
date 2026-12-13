@@ -99,7 +99,7 @@ final class OMLXConnection: ObservableObject {
                     if state != .reachable, model.catalogAvailable {
                         model.invalidateCatalog()
                     } else if state == .reachable, previous != .reachable,
-                              !model.catalogAvailable, !model.busy {
+                              !model.awaitingManualCatalogRefresh, !model.catalogAvailable, !model.busy {
                         await model.refreshModels()
                     }
                 }

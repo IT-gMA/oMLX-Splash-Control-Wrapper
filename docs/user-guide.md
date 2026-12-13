@@ -37,19 +37,35 @@ its gateway. The library refreshes once it reconnects.
   capability evidence (routed experts / PLE table), and exact byte counts from
   bounded checkpoint-header inspection.
 - **Memory** — per-field policy controls (below) plus a resolved preview.
-- **Runtime** — read-only oMLX status JSON, refreshed every 5 seconds only
-  while the tab is visible. Missing metrics stay “unknown”, never zero.
+- **Runtime** — read-only oMLX status JSON, refreshed at the interval in Settings
+  only while the tab is visible and the app is active. Missing metrics stay
+  “unknown”, never zero.
 - **Launch CLI** — the resolved `omlx-splash serve` command as separate argv
   values (no shell interpolation), with copy and dry-run actions.
 - **Integration** — local doctor checks and model refresh. Upstream release
   checking is a separate explicit CLI action (`omlx-splash update --check`).
 
-The app opens in read-only mode. **Load** requests the official oMLX load route
-after confirmation. If another inference model is loaded or loading, the app
-lists the blocking model. **Stop & Unload** asks oMLX to cancel that model’s
+Opening the app does not load any models. **Load** requests the official oMLX
+load route and normally asks first. If another inference model is loaded or
+loading, the app lists the blocking model. **Stop & Unload** asks oMLX to cancel that model’s
 active requests and release it. Wait for the unload to finish, then use **Load**
 again. The toolbar also offers **Unload** for the selected loaded model.
 Built-in utilities such as MarkItDown are excluded from the inference-model check.
+
+## Settings and keyboard shortcuts
+
+Open **Splash Control → Settings** with **⌘,**. These preferences persist on
+this Mac and do not edit oMLX settings.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Sort models by name | A to Z | Sorts the library by name; choose A to Z or Z to A. |
+| Refresh library automatically on launch | On | Loads the live catalog at startup. When off, use **Refresh** or **⌘R** to populate the library. |
+| Runtime polling interval | 5 seconds | Choose 2, 5, 10, or 30 seconds. Runtime polls only while its tab is visible and the app is active. |
+| Reopen the last inspector tab | Off | Returns to the last tab used in a previous session instead of opening Overview. |
+| Confirm before loading a model | On | Turn off to skip routine Load confirmation. Unsaved Memory edits and a required saved Splash engine assignment still prompt. Unload and **Apply & Reload** still require confirmation. |
+
+Press **⌘⌥H** to open Splash Control Help, where these controls are also documented.
 
 ## Memory policy
 

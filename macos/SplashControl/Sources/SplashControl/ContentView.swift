@@ -3,7 +3,6 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var model: DashboardModel
-    private let tabs = ["Overview", "Memory", "Runtime", "Launch CLI", "Integration"]
     @Environment(\.scenePhase) private var phase
     @StateObject private var connection = OMLXConnection()
     @State private var samplingTarget: ModelSummary?
@@ -15,7 +14,7 @@ struct ContentView: View {
             detail
         }
         .task {
-            await model.refreshModels()
+            if model.autoRefreshOnLaunch { await model.refreshModels() }
         }
         .task(id: phase) {
             guard phase == .active else { return }
@@ -24,11 +23,11 @@ struct ContentView: View {
         .task(id: [model.selectedID, model.selectedModel?.engine, model.selectedModel?.splashEligibility?.state.rawValue]) {
             await model.inspectSelected()
         }
-        .task(id: "\(model.activeTab):\(model.selectedID ?? ""):\(phase)") {
+        .task(id: "\(model.activeTab):\(model.selectedID ?? ""):\(phase):\(model.runtimePollSeconds)") {
             guard model.activeTab == "Runtime", phase == .active else { return }
             while !Task.isCancelled {
                 await model.refreshRuntime()
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(model.runtimePollSeconds))
             }
         }
         .sheet(isPresented: $model.showingDoctor) {
@@ -118,6 +117,9 @@ struct ContentView: View {
                         ProgressView {
                             Text("Waiting for the oMLX gateway and model catalog…")
                         }
+                    } else if connection.state == .reachable, model.awaitingManualCatalogRefresh {
+                        ContentUnavailableView("Model library not refreshed", systemImage: "arrow.clockwise",
+                                               description: Text("Press Refresh to load the live catalog."))
                     } else {
                         ContentUnavailableView(
                             model.catalogAvailable ? "No Splash-compatible models" : connection.title(catalogAvailable: false),
@@ -205,7 +207,7 @@ struct ContentView: View {
                 DetailHeader(model: selected)
                 Divider()
                 Picker("Inspector", selection: $model.activeTab) {
-                    ForEach(tabs, id: \.self) { tab in
+                    ForEach(AppPreferences.inspectorTabs, id: \.self) { tab in
                         Text(tab).tag(tab)
                     }
                 }
@@ -268,7 +270,7 @@ struct ContentView: View {
                         .disabled(selected.loading || model.offline || model.busy || model.pendingUnloads.contains(selected.id))
                     } else {
                         Button {
-                            if !model.presentKnownBlockers(for: selected) { model.confirmation = .load(selected) }
+                            model.requestLoad(selected)
                         } label: {
                             LifecycleActionLabel(
                                 title: "Load",
@@ -394,9 +396,10 @@ private struct SidebarView: View {
             Divider()
             HStack {
                 Image(systemName: "circle.fill")
-                    .foregroundStyle(connection.isStarting ? .blue : model.catalogAvailable ? .green : .orange)
+                    .foregroundStyle(connection.isStarting ? .blue : connection.state == .reachable ? .green : .orange)
                     .font(.caption2)
-                Text(connection.title(catalogAvailable: model.catalogAvailable))
+                Text(connection.title(catalogAvailable: model.catalogAvailable ||
+                                      (connection.state == .reachable && model.awaitingManualCatalogRefresh)))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .help(connection.endpoint ?? "Address is read from oMLX settings")
@@ -455,7 +458,9 @@ private struct SidebarView: View {
 
     @ViewBuilder
     private var sidebarEmptyState: some View {
-        if !model.catalogAvailable {
+        if connection.state == .reachable, model.awaitingManualCatalogRefresh {
+            ContentUnavailableView("Refresh to view models", systemImage: "arrow.clockwise")
+        } else if !model.catalogAvailable {
             ContentUnavailableView(
                 connection.title(catalogAvailable: false),
                 systemImage: "server.rack",
@@ -746,7 +751,7 @@ private struct RuntimeView: View {
         VStack(alignment: .leading, spacing: 20) {
             SectionHeader(
                 title: "Runtime evidence",
-                subtitle: "Visible-window polling every 5 seconds; missing metrics stay unknown"
+                subtitle: "Visible-window polling every \(model.runtimePollSeconds) seconds (Settings); missing metrics stay unknown"
             )
             if !model.runtimeObject.isEmpty {
                 JSONBlock(value: model.runtimeObject)

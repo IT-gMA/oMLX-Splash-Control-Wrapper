@@ -220,6 +220,12 @@ library.
 - **Launch CLI:** inspect and copy the resolved argument-safe command.
 - **Integration:** local Doctor checks and explicit update checks.
 
+Open **Settings** with **⌘,** to choose the model sort order, refresh on launch,
+Runtime polling interval, last-tab restoration, or routine Load confirmation.
+Press **⌘⌥H** to open the in-app Help. The
+[user guide](docs/user-guide.md#settings-and-keyboard-shortcuts) describes the
+defaults and which actions still require confirmation.
+
 The toolbar exposes the lifecycle action for the selected model:
 
 - idle model confirmed eligible by oMLX: **Load**;

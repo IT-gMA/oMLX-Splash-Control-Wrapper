@@ -37,9 +37,23 @@ enum HelpGuide {
             body: [
                 "Overview — exact ID, assigned engine, format, architecture, checkpoint path, Splash compatibility verdict, and capability evidence (routed experts / PLE table) from bounded checkpoint-header inspection.",
                 "Memory — per-field expert and PLE policy controls with a resolved preview. Loading the selected model saves any unsaved Memory edits first, so the slider values are what actually load; changing policy for a loaded model requires an explicit reload through oMLX.",
-                "Runtime — read-only oMLX status, refreshed every 5 seconds only while the tab is visible. Missing metrics stay “unknown”, never zero.",
+                "Runtime — read-only oMLX status, refreshed at the interval in Settings only while the tab is visible and the app is active. Missing metrics stay “unknown”, never zero.",
                 "Launch CLI — the resolved `omlx-splash serve` command as separate argv values (no shell interpolation), with copy and dry-run actions.",
                 "Integration — local Doctor checks, model refresh, and an explicit upstream-release check. Doctor and Refresh stay reachable even when no model is selected.",
+            ]
+        ),
+        HelpTopic(
+            id: "settings",
+            title: "Settings and keyboard shortcuts",
+            systemImage: "gearshape",
+            body: [
+                "Press ⌘, or choose Splash Control → Settings. Preferences are saved on this Mac for Splash Control; they do not change oMLX server or model settings.",
+                "Sort models by name — choose A to Z (default) or Z to A for the model library.",
+                "Refresh library automatically on launch — on by default. Turn it off to start with an empty library and fetch the live catalog with Refresh or ⌘R.",
+                "Runtime polling interval — choose 2, 5 (default), 10, or 30 seconds. Polling runs only while Runtime is visible and the app is active.",
+                "Reopen the last inspector tab — off by default, so the inspector opens on Overview. Turn it on to restore the tab you were using when you last closed the app.",
+                "Confirm before loading a model — on by default. Turning it off skips the routine Load prompt. The app still asks before saving unsaved Memory edits or a required Splash engine assignment in oMLX. Unload and Apply & Reload still ask for confirmation.",
+                "Press ⌘⌥H to open Splash Control Help, ⌘, for Settings, or ⌘R to refresh the library.",
             ]
         ),
         HelpTopic(

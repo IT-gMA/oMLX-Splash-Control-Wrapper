@@ -14,7 +14,7 @@ struct ModelContextMenu: View {
             .disabled(!model.catalogAvailable || model.busy || target.loading || model.pendingUnloads.contains(target.id))
         } else {
             Button("Load…", systemImage: "play") {
-                if !model.presentKnownBlockers(for: target) { model.confirmation = .load(target) }
+                model.requestLoad(target)
             }
             .disabled(!model.canLoad(target.id))
         }

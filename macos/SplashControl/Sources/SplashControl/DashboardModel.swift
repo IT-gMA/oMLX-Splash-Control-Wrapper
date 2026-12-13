@@ -31,7 +31,24 @@ final class DashboardModel: ObservableObject {
     @Published private var operationsInProgress = 0
     var busy: Bool { operationsInProgress > 0 }
     @Published var searchText = ""
-    @Published var modelNameAscending = true
+    @Published var modelNameAscending = true {
+        didSet { defaults.set(modelNameAscending, forKey: AppPreferences.sortAscendingKey) }
+    }
+    @Published var runtimePollSeconds = AppPreferences.defaultRuntimePoll {
+        didSet { defaults.set(runtimePollSeconds, forKey: AppPreferences.runtimePollKey) }
+    }
+    @Published var autoRefreshOnLaunch = true {
+        didSet { defaults.set(autoRefreshOnLaunch, forKey: AppPreferences.autoRefreshKey) }
+    }
+    @Published var confirmBeforeLoad = true {
+        didSet { defaults.set(confirmBeforeLoad, forKey: AppPreferences.confirmLoadKey) }
+    }
+    @Published var reopenLastTab = false {
+        didSet {
+            defaults.set(reopenLastTab, forKey: AppPreferences.reopenTabKey)
+            if reopenLastTab { defaults.set(activeTab, forKey: AppPreferences.lastTabKey) }
+        }
+    }
     @Published var modelFormatFilter: String?
     @Published var modelArchitectureFilter: String?
     @Published var expertMode = "Inherit"
@@ -41,7 +58,9 @@ final class DashboardModel: ObservableObject {
     var savedExpertArgument: String?
     var savedPleArgument: String?
     var savedInheritanceApproved = false
-    @Published var activeTab = "Overview"
+    @Published var activeTab = AppPreferences.defaultInspectorTab {
+        didSet { defaults.set(activeTab, forKey: AppPreferences.lastTabKey) }
+    }
     @Published var confirmation: ModelAction?
     @Published var blockingModels: [ModelSummary] = []
     @Published private(set) var pendingUnloads: Set<String> = []
@@ -56,11 +75,38 @@ final class DashboardModel: ObservableObject {
 
     private var bridge: CoreBridge?
     private var catalogGeneration = 0
+    private let defaults: UserDefaults
+    private var hasRequestedCatalog = false
 
-    init(bridge: CoreBridge? = nil) {
-        self.bridge = bridge
-        if bridge == nil {
-            self.bridge = try? CoreBridge.locate()
+    init(bridge: CoreBridge? = nil, defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.bridge = bridge ?? (try? CoreBridge.locate())
+        _modelNameAscending = Published(initialValue: defaults.object(forKey: AppPreferences.sortAscendingKey) as? Bool ?? true)
+        _runtimePollSeconds = Published(initialValue: AppPreferences.clampedRuntimePoll(defaults.integer(forKey: AppPreferences.runtimePollKey)))
+        _autoRefreshOnLaunch = Published(initialValue: defaults.object(forKey: AppPreferences.autoRefreshKey) as? Bool ?? true)
+        _confirmBeforeLoad = Published(initialValue: defaults.object(forKey: AppPreferences.confirmLoadKey) as? Bool ?? true)
+        let restoresTab = defaults.bool(forKey: AppPreferences.reopenTabKey)
+        _reopenLastTab = Published(initialValue: restoresTab)
+        if restoresTab, let savedTab = defaults.string(forKey: AppPreferences.lastTabKey),
+           AppPreferences.inspectorTabs.contains(savedTab) {
+            _activeTab = Published(initialValue: savedTab)
+        }
+    }
+
+    var awaitingManualCatalogRefresh: Bool {
+        !autoRefreshOnLaunch && !hasRequestedCatalog
+    }
+
+    func needsLoadConfirmation(for target: ModelSummary) -> Bool {
+        confirmBeforeLoad || target.needsSavedSplashAssignment || (target.id == selectedID && hasUnsavedPolicyEdits)
+    }
+
+    func requestLoad(_ target: ModelSummary) {
+        guard canLoad(target.id), !presentKnownBlockers(for: target) else { return }
+        if needsLoadConfirmation(for: target) {
+            confirmation = .load(target)
+        } else {
+            Task { await load(target) }
         }
     }
 
@@ -136,12 +182,8 @@ final class DashboardModel: ObservableObject {
             let previous = selectedID
             selectedID = eligible.first?.id
             if previous != selectedID {
-                inspection = nil
+                resetPolicyEditor()
                 runtimeObject = [:]
-                settingsFingerprint = nil
-                expertMode = "Inherit"
-                pleMode = "Inherit"
-                inheritanceApproved = false
                 if confirmation != nil { confirmation = nil }
             }
         }
@@ -152,12 +194,8 @@ final class DashboardModel: ObservableObject {
         catalogAvailable = false
         offline = true
         selectedID = nil
-        inspection = nil
+        resetPolicyEditor()
         runtimeObject = [:]
-        settingsFingerprint = nil
-        expertMode = "Inherit"
-        pleMode = "Inherit"
-        inheritanceApproved = false
         confirmation = nil
         blockingModels = []
     }
@@ -204,6 +242,7 @@ final class DashboardModel: ObservableObject {
     }
 
     func refreshModels() async {
+        hasRequestedCatalog = true
         let generation = catalogGeneration + 1
         catalogGeneration = generation
         do {
@@ -234,11 +273,7 @@ final class DashboardModel: ObservableObject {
     }
 
     func inspectSelected() async {
-        inspection = nil
-        settingsFingerprint = nil
-        expertMode = "Inherit"
-        pleMode = "Inherit"
-        inheritanceApproved = false
+        resetPolicyEditor()
         feedback = nil
         guard let model = selectedModel, model.canInspectSplashPolicy else { return }
         await perform { bridge in
@@ -265,6 +300,17 @@ final class DashboardModel: ObservableObject {
         }
     }
 
+    private func resetPolicyEditor() {
+        inspection = nil
+        settingsFingerprint = nil
+        expertMode = "Inherit"
+        pleMode = "Inherit"
+        inheritanceApproved = false
+        savedExpertArgument = nil
+        savedPleArgument = nil
+        savedInheritanceApproved = false
+    }
+
     func dryRun() async {
         guard let model = selectedModel, let command = dryRunCommand else { return }
         await perform { bridge in
@@ -289,11 +335,13 @@ final class DashboardModel: ObservableObject {
 
     func load(_ target: ModelSummary) async {
         guard canLoad(target.id) else { return }
-        var controlsBeforeLoad: (String, Double, String, String, Bool)?
         if target.id == selectedID, hasUnsavedPolicyEdits {
-            controlsBeforeLoad = (expertMode, expertPercent, fixedMemory, pleMode, inheritanceApproved)
+            guard settingsFingerprint != nil else {
+                errorMessage = "Reload the model’s Memory settings before saving them and loading."
+                return
+            }
             await save()
-            guard errorMessage == nil, canLoad(target.id) else { return }
+            guard errorMessage == nil, selectedID == target.id, canLoad(target.id) else { return }
         }
         lifecycleOperation = .loading(target.id)
         defer { lifecycleOperation = nil }
@@ -308,16 +356,6 @@ final class DashboardModel: ObservableObject {
                 : "\(target.displayName) is loaded in oMLX."
         }
         if errorMessage == nil { await refreshModels() }
-        if let controlsBeforeLoad {
-            expertMode = controlsBeforeLoad.0
-            expertPercent = controlsBeforeLoad.1
-            fixedMemory = controlsBeforeLoad.2
-            pleMode = controlsBeforeLoad.3
-            inheritanceApproved = controlsBeforeLoad.4
-            savedExpertArgument = expertArgument
-            savedPleArgument = pleArgument
-            savedInheritanceApproved = inheritanceApproved
-        }
     }
 
     func unload(_ target: ModelSummary) async {
