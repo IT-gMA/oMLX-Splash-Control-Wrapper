@@ -23,6 +23,17 @@ cd macos/SplashControl && swift test
 PYTHONPATH=src python3 -m splash_control.docs --check
 ```
 
+For native layout regression evidence, the Swift tests can render Main Memory,
+General/Connection Settings, and Help using synthetic state. Supplying the
+environment variable is test-only and writes only to that directory; it does
+not add a product demo mode or contact oMLX.
+
+```sh
+cd macos/SplashControl
+SPLASH_CONTROL_SNAPSHOT_DIR=/tmp/splash-control-snapshots \
+  swift test --filter VisualSnapshotTests
+```
+
 Live read-only checks (no writes, no loads):
 
 ```sh

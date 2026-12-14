@@ -19,6 +19,8 @@ The sidebar sorts by model name (A–Z or Z–A) and can filter by checkpoint
 format and model architecture. Loading a model does not move it. Right-click
 a row to request Load or Unload, inspect saved oMLX sampling overrides,
 refresh that model’s information, or copy its run command.
+Long variant-bearing names wrap in the sidebar, while the exact oMLX ID remains
+available in the detail header, copy paths, and accessibility text.
 
 Splash Control reads the local gateway port from oMLX’s settings rather than
 assuming port 8000, and uses oMLX’s loopback HTTP listener when public TLS is
@@ -36,7 +38,8 @@ its gateway. The library refreshes once it reconnects.
 - **Overview** — exact ID, engine, format, architecture, checkpoint path,
   capability evidence (routed experts / PLE table), and exact byte counts from
   bounded checkpoint-header inspection.
-- **Memory** — per-field policy controls (below) plus a resolved preview.
+- **Memory** — aligned per-field policy controls, followed by requested versus
+  resolved evidence and a separate Preview/Save/Reset/Apply action area.
 - **Runtime** — read-only oMLX status JSON, refreshed at the interval in Settings
   only while the tab is visible and the app is active. Missing metrics stay
   “unknown”, never zero.
@@ -67,7 +70,14 @@ this Mac and do not edit oMLX settings.
 
 The **Connection** tab shows the address detected from oMLX, the effective Splash Control address, reachability, and whether lifecycle actions are allowed. It can temporarily override only the companion's loopback HTTP address. The override accepts `localhost`, `127.0.0.1`, or `::1` with a port from 1 to 65535. It never changes oMLX's listener configuration. An address that differs from the detected oMLX gateway keeps Load and Unload actions disabled. **Use Automatic** removes the override and follows oMLX settings again.
 
-Press **⌘⌥H** to open Splash Control Help, where these controls are also documented.
+Connection status and the read-only Check/Copy actions are grouped separately
+from Apply Override and Use Automatic. Invalid input, connection progress, and
+action errors appear beside the section that produced them.
+
+Press **⌘⌥H** to open Splash Control Help, where these controls are also
+documented. Help remains an offline split-view reference with semantic article
+sections, selectable command examples, body-text search, and a clear no-results
+recovery action.
 
 ## Memory policy
 

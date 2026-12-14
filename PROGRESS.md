@@ -121,3 +121,85 @@ validation remain pending.
   [session implementation report](docs/session-implementation-2026-12-12.md)
   records the complete lifecycle, context-ownership, UI, icon, verification,
   and rollback work from this session.
+
+## 14 December 2026 visual enhancement
+
+### Main window checkpoint
+
+- Added a shared native visual vocabulary for section headings, aligned
+  control rows, selectable key/value evidence, status pills, monospaced
+  evidence, and inline textual notices.
+- Refined the Main shell and Memory inspector without changing policy bindings,
+  bridge commands, lifecycle confirmation paths, or checkpoint identity.
+- Model names may wrap to preserve variant details, exact IDs are exposed in
+  accessibility text and tooltips, toolbar actions have explicit help, and
+  feedback is rendered once outside the scrolling inspector.
+- Memory now separates editable policy rows, resolved/effective evidence, and
+  the Preview/Save/Reset/Apply action area. Unsupported or awaiting-inspection
+  capability states are explained inline, and the redundant percentage bar
+  was removed while retaining one resolved residency visualization.
+- Main checkpoint verification: `(cd macos/SplashControl && swift test)`
+  passed all 28 Swift tests; `git diff --check` passed.
+- No live settings, installed app, model lifecycle, commit, or push activity
+  was used. Work remains an uncommitted local source checkpoint as requested.
+
+### Settings checkpoint
+
+- Replaced the uneven General groups with native grouped-form rows while
+  keeping the existing 540×440 scene size, values, defaults, Help action, and
+  confirmation caveat.
+- Separated Connection into gateway status, read-only Check/Copy diagnostics,
+  and manual override mutations. Long addresses remain selectable and
+  wrapping; invalid loopback input, mismatch gating, busy feedback, and errors
+  are shown next to the action they belong to.
+- Settings verification: `(cd macos/SplashControl && swift test)` passed all
+  28 Swift tests after the form changes; `git diff --check` remains clean.
+
+### Help checkpoint
+
+- Replaced the paragraph-only Help payload with typed lead, subheading,
+  paragraph, list, code, and note blocks. Search is derived from those blocks,
+  so topic selection, body-only matches, and command examples have one source.
+- Added a native Search field with a visible clear control, wrapping topic
+  labels, a wider readable article column, semantic headings, selectable
+  monospaced code, inline code rendering, and direct no-results recovery.
+- The Memory policy article now leads with resident-vs-offloaded semantics and
+  separates routed experts, N-gram table, and support/storage caveats.
+- Help verification: the expanded 29-test Swift suite passed, including the
+  typed-content search/code regression test; `git diff --check` passed.
+
+### Final verification checkpoint
+
+- Added an offscreen `NSHostingView` fixture harness with no product demo mode.
+  It renders Main Memory, General/Connection Settings, and Help at minimum,
+  default, and wide light/dark sizes, including explicit minimum-height
+  scroll captures of the last Memory actions and General Settings footer.
+- Persisted six baseline/current comparison pairs plus the two current footer
+  captures in
+  [the visual evidence report](reports/native-ui/2026-12-14-visual-overhaul/README.md).
+- Final `(cd macos/SplashControl && swift test)` passed all 32 tests in five
+  suites; `git diff --check` passed.
+- Rebuilt `.build/package/Splash-Control.app` from the updated source. The
+  package's plist lint and strict ad hoc signature verification passed. The
+  previous staged bundles were retained locally with dated names.
+- The installed app was not launched or replaced. No live endpoint, settings,
+  model lifecycle, upstream, commit, or push action was performed.
+
+### Live app push checkpoint
+
+- Replaced only `/Applications/Splash Control.app` from the verified staged
+  bundle after closing the running companion process. The previous installed
+  bundle is retained at
+  `~/.omlx/splash-control/backups/visual-overhaul-live-20261214-1015/Splash Control.app`.
+- The staged, installed, and running app executable identity is
+  `d9c0f417ae09647dda50cf08c7a0c9bcc913726490f0ee093ca635e234d5bc7c`.
+  Both the live and rollback bundles passed strict ad hoc signature
+  verification; the live plist lint passed.
+- Read-only native verification found the updated Main Memory headings and
+  action hierarchy, grouped General/Connection settings, and typed Help
+  Memory article in the `/Applications` app. The connection remained
+  reachable and the temporary Settings/Help windows were closed after the
+  check.
+- No Load, Dry Run, Reload, Save, Reset, Unload, override, oMLX settings
+  edit, model lifecycle, or upstream action was performed. The repository
+  remains uncommitted and no Git remote was used.

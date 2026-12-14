@@ -21,87 +21,79 @@ enum AppPreferences {
 struct SettingsView: View {
     @ObservedObject var model: DashboardModel
     @Environment(\.openWindow) private var openWindow
+    let checkConnectionOnAppear: Bool
+
+    init(model: DashboardModel, checkConnectionOnAppear: Bool = true) {
+        self.model = model
+        self.checkConnectionOnAppear = checkConnectionOnAppear
+    }
 
     var body: some View {
         TabView {
-            ScrollView {
-                general
-                    .padding(16)
-            }
-            .tabItem { Label("General", systemImage: "gearshape") }
+            general
+                .tabItem { Label("General", systemImage: "gearshape") }
 
-            ScrollView {
-                EndpointSettingsView(model: model)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-            }
-            .tabItem { Label("Connection", systemImage: "network") }
+            EndpointSettingsView(model: model, checkOnAppear: checkConnectionOnAppear)
+                .tabItem { Label("Connection", systemImage: "network") }
         }
-        .padding(12)
         .frame(width: 540, height: 440)
     }
 
     private var general: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            GroupBox("Model library") {
-                VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent("Sort models by name") {
-                        Picker("Sort models by name", selection: $model.modelNameAscending) {
-                            Text("A to Z").tag(true)
-                            Text("Z to A").tag(false)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .fixedSize()
+        Form {
+            Section("Model library") {
+                LabeledContent("Sort models by name") {
+                    Picker("Sort models by name", selection: $model.modelNameAscending) {
+                        Text("A to Z").tag(true)
+                        Text("Z to A").tag(false)
                     }
-                    Toggle("Refresh library automatically on launch", isOn: $model.autoRefreshOnLaunch)
-                    Text("When off, use Refresh (⌘R) to load the catalog.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            GroupBox("Inspector") {
-                VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent("Runtime polling interval") {
-                        Picker("Runtime polling interval", selection: $model.runtimePollSeconds) {
-                            ForEach(AppPreferences.runtimePollOptions, id: \.self) { seconds in
-                                Text("\(seconds) seconds").tag(seconds)
-                            }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-                    Text("Runtime refreshes only while its tab is visible and the app is active.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Toggle("Reopen the last inspector tab", isOn: $model.reopenLastTab)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            GroupBox("Lifecycle") {
-                VStack(alignment: .leading, spacing: 8) {
-                    Toggle("Confirm before loading a model", isOn: $model.confirmBeforeLoad)
-                    Text("Saving a Splash assignment or unsaved Memory settings, and unloading a model, still require confirmation.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
-            HStack(spacing: 8) {
-                Text("Settings ⌘, · Refresh ⌘R")
+                Toggle("Refresh library automatically on launch", isOn: $model.autoRefreshOnLaunch)
+                Text("When off, use Refresh (⌘R) to load the catalog.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Spacer()
-                Button("Open Help", systemImage: "questionmark.circle") {
-                    openWindow(id: "help")
+            }
+
+            Section("Inspector") {
+                LabeledContent("Runtime polling interval") {
+                    Picker("Runtime polling interval", selection: $model.runtimePollSeconds) {
+                        ForEach(AppPreferences.runtimePollOptions, id: \.self) { seconds in
+                            Text("\(seconds) seconds").tag(seconds)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
                 }
-                .help("Open Splash Control Help (⌘⌥H)")
+                Text("Runtime refreshes only while its tab is visible and the app is active.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Reopen the last inspector tab", isOn: $model.reopenLastTab)
+            }
+
+            Section("Lifecycle") {
+                Toggle("Confirm before loading a model", isOn: $model.confirmBeforeLoad)
+                Text("Saving a Splash assignment or unsaved Memory settings, and unloading a model, still require confirmation.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                HStack(spacing: 8) {
+                    Text("Settings ⌘, · Refresh ⌘R")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Open Help", systemImage: "questionmark.circle") {
+                        openWindow(id: "help")
+                    }
+                    .help("Open Splash Control Help (⌘⌥H)")
+                }
             }
         }
+        .formStyle(.grouped)
         .toggleStyle(.switch)
     }
 }

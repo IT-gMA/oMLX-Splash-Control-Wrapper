@@ -16,6 +16,9 @@
   verification changes.
 - Confirmed unsupported expert/PLE capabilities now keep shared explicit policies as inert, fingerprint-bound preferences instead of rejecting save or load.
 - Rehearsed installation and rollback of the copied Python payload, app bundle and dispatcher under a temporary home with spaces in its path.
+- Refined the Main, Settings, and Help SwiftUI surfaces with native grouped
+  alignment, explicit state/feedback placement, typed offline Help content, and
+  fixture-backed minimum/wide light/dark render evidence.
 - Added generated CLI reference (`docs/cli.md` via `splash_control.docs --check`) and the full offline documentation set.
 - Hardened live discovery: cache-only/stale discovery rows no longer fail the whole catalog; unsupported capabilities report `not_applicable` instead of migration warnings.
 - Gate E live activation and Gate F inference validation are pending.

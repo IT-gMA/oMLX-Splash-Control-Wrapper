@@ -6,6 +6,12 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var phase
     @StateObject private var connection = OMLXConnection()
     @State private var samplingTarget: ModelSummary?
+    let liveUpdates: Bool
+
+    init(model: DashboardModel, liveUpdates: Bool = true) {
+        self.model = model
+        self.liveUpdates = liveUpdates
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -13,18 +19,21 @@ struct ContentView: View {
         } detail: {
             detail
         }
+        .background(Color(nsColor: .windowBackgroundColor))
         .task {
+            guard liveUpdates else { return }
             if model.autoRefreshOnLaunch { await model.refreshModels() }
         }
         .task(id: phase) {
-            guard phase == .active else { return }
+            guard liveUpdates, phase == .active else { return }
             await connection.monitor(model)
         }
         .task(id: [model.selectedID, model.selectedModel?.engine, model.selectedModel?.splashEligibility?.state.rawValue]) {
+            guard liveUpdates else { return }
             await model.inspectSelected()
         }
         .task(id: "\(model.activeTab):\(model.selectedID ?? ""):\(phase):\(model.runtimePollSeconds)") {
-            guard model.activeTab == "Runtime", phase == .active else { return }
+            guard liveUpdates, model.activeTab == "Runtime", phase == .active else { return }
             while !Task.isCancelled {
                 await model.refreshRuntime()
                 try? await Task.sleep(for: .seconds(model.runtimePollSeconds))
@@ -218,9 +227,10 @@ struct ContentView: View {
                 Divider()
                 if !model.blockingModels.isEmpty { modelBlockers }
                 if let feedback = model.feedback {
-                    Text(feedback).font(.callout).foregroundStyle(.secondary)
+                    InlineNotice(text: feedback, tone: .information)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 20).padding(.top, 8)
+                        .padding(.horizontal, SplashVisual.contentInset)
+                        .padding(.vertical, 8)
                 }
                 ScrollView {
                     Group {
@@ -240,7 +250,7 @@ struct ContentView: View {
                         }
                     }
                     .frame(maxWidth: 980, alignment: .topLeading)
-                    .padding(20)
+                    .padding(SplashVisual.contentInset)
                 }
             }
             .toolbar {
@@ -250,12 +260,16 @@ struct ContentView: View {
                     } label: {
                         Label("Inspect", systemImage: "doc.text.magnifyingglass")
                     }
+                    .accessibilityLabel("Inspect checkpoint metadata")
+                    .help("Inspect bounded checkpoint metadata")
                     Button {
                         Task { await model.dryRun() }
                     } label: {
                         Label("Dry Run", systemImage: "play.slash")
                     }
                     .disabled(!selected.canInspectSplashPolicy)
+                    .accessibilityLabel("Preview resolved Splash launch")
+                    .help("Preview the resolved launch without loading a model")
                     if selected.loaded && !selected.isVirtual {
                         Button {
                             model.confirmation = .unload(selected)
@@ -268,6 +282,7 @@ struct ContentView: View {
                             )
                         }
                         .disabled(!model.lifecycleEndpointAllowed || selected.loading || model.offline || model.busy || model.pendingUnloads.contains(selected.id))
+                        .help("Unload the selected model through oMLX")
                     } else {
                         Button {
                             model.requestLoad(selected)
@@ -280,6 +295,7 @@ struct ContentView: View {
                             )
                         }
                         .disabled(!model.canLoad(selected.id))
+                        .help("Load the selected model through oMLX")
                     }
                 }
             }
@@ -503,6 +519,7 @@ private struct ModelRow: View {
                     .fill(selected ? Color.primary.opacity(0.12) : Color.teal.opacity(0.18))
                 if selected {
                     Image(systemName: "bolt.horizontal.circle")
+                        .foregroundStyle(.white)
                 } else {
                     Image(systemName: "bolt.horizontal.circle")
                         .foregroundStyle(Color.teal)
@@ -513,21 +530,26 @@ private struct ModelRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.displayName)
                     .font(.body)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .foregroundStyle(selected ? Color.white : Color(nsColor: .labelColor))
                 if selected {
                     Text(subtitle)
                         .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.8))
                 } else {
                     Text(subtitle)
                         .font(.caption)
-                        .foregroundStyle(model.loading || model.loaded ? .primary : .secondary)
+                        .foregroundStyle(model.loading || model.loaded
+                            ? Color(nsColor: .labelColor)
+                            : Color(nsColor: .secondaryLabelColor))
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(model.displayName), \(format), \(status)")
+        .accessibilityLabel("\(model.displayName), exact ID \(model.id), \(format), \(status)")
+        .help(model.id)
     }
 }
 
@@ -539,6 +561,7 @@ private struct DetailHeader: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(model.displayName)
                     .font(.title2.weight(.semibold))
+                    .lineLimit(2)
                 Text(model.id)
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
@@ -551,6 +574,7 @@ private struct DetailHeader: View {
             )
             .foregroundStyle(model.loaded ? .green : model.loading ? .orange : .secondary)
             .font(.callout)
+            .accessibilityElement(children: .combine)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
@@ -638,42 +662,64 @@ private struct MemoryView: View {
     let confirmReload: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: SplashVisual.sectionSpacing) {
             SectionHeader(
                 title: "Routed expert residency",
                 subtitle: "Percentage of routed-expert bytes to keep resident"
             )
-            Picker("Expert mode", selection: $model.expertMode) {
-                ForEach(["Inherit", "Percentage", "Fixed", "Auto", "All resident"], id: \.self) {
-                    Text($0)
+            AlignedControlRow(
+                "Policy",
+                detail: expertSupportMessage
+            ) {
+                Picker("Expert mode", selection: $model.expertMode) {
+                    ForEach(["Inherit", "Percentage", "Fixed", "Auto", "All resident"], id: \.self) {
+                        Text($0)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 430)
+                .disabled(expertControlsDisabled)
             }
-            .pickerStyle(.segmented)
-            .disabled(model.inspection?.moe.state != "supported" || model.busy)
 
             switch model.expertMode {
             case "Percentage":
-                HStack {
-                    Slider(value: $model.expertPercent, in: 5...95, step: 1)
-                    Text("\(Int(model.expertPercent))%")
-                        .font(.headline.monospacedDigit())
-                        .frame(width: 52, alignment: .trailing)
+                AlignedControlRow(
+                    "Resident share",
+                    detail: "This percentage is resident, not offloaded."
+                ) {
+                    HStack(spacing: 12) {
+                        Slider(value: $model.expertPercent, in: 5...95, step: 1)
+                        Text("\(Int(model.expertPercent))%")
+                            .font(.headline.monospacedDigit())
+                            .frame(width: 52, alignment: .trailing)
+                    }
+                    .frame(maxWidth: 430)
                 }
-                ProgressView(value: model.expertPercent, total: 100)
-                    .tint(.teal)
+                .disabled(expertControlsDisabled)
             case "Fixed":
-                TextField("Resident store size", text: $model.fixedMemory)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 220)
-                    .help("G/GiB are binary; GB is decimal.")
-                Text("A fixed request strictly above 95% resolves to full residency only after a verified fit check.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                AlignedControlRow(
+                    "Resident store",
+                    detail: "G/GiB are binary; GB is decimal. Requests above 95% still require a verified fit check."
+                ) {
+                    TextField("Resident store size", text: $model.fixedMemory)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 170)
+                        .help("G/GiB are binary; GB is decimal.")
+                }
+                .disabled(expertControlsDisabled)
             case "All resident":
-                Label("Live loads are blocked until memory fit is verified.", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.orange)
+                InlineNotice(
+                    text: "Live loads remain blocked until full residency passes the memory-fit check.",
+                    tone: .warning
+                )
+            case "Auto":
+                Text("Splash chooses the resident store size inside its launch budget.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             default:
-                Text("Uses the effective oMLX setting and companion migration policy.")
+                Text("Inherit uses the effective oMLX setting and the companion migration policy.")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
 
@@ -682,35 +728,50 @@ private struct MemoryView: View {
                 title: "N-gram table",
                 subtitle: "Enabled streams the full table with an automatic row cache"
             )
-            Picker("PLE mode", selection: $model.pleMode) {
-                ForEach(["Inherit", "Enabled", "Disabled"], id: \.self) { Text($0) }
+            AlignedControlRow(
+                "Policy",
+                detail: pleSupportMessage
+            ) {
+                Picker("PLE mode", selection: $model.pleMode) {
+                    ForEach(["Inherit", "Enabled", "Disabled"], id: \.self) { Text($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 360)
+                .disabled(pleControlsDisabled)
             }
-            .pickerStyle(.segmented)
-            .disabled(model.inspection?.ple.state != "supported" || model.busy)
+            if model.inspection?.ple.state == "supported" {
+                Text(pleModeExplanation)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             Divider()
             SectionHeader(
                 title: "Splash launch overrides",
-                subtitle: "Per model, applied on the next Load or Reload. Auto keeps the upstream behavior."
+                subtitle: "Per-model child settings applied only on the next Load or Reload"
             )
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: SplashVisual.rowSpacing) {
                 ForEach(SplashRuntimeOverrides.Field.allCases, id: \.self) { field in
-                    Picker(field.title, selection: Binding(
-                        get: { model.runtimeOverrides[field] },
-                        set: { model.runtimeOverrides[field] = $0 }
-                    )) {
-                        ForEach(runtimeChoices(for: field), id: \.self) { option in
-                            Text(SplashRuntimeOverrides.Field.label(option)).tag(option)
+                    AlignedControlRow(field.title, labelWidth: 190) {
+                        Picker(field.title, selection: Binding(
+                            get: { model.runtimeOverrides[field] },
+                            set: { model.runtimeOverrides[field] = $0 }
+                        )) {
+                            ForEach(runtimeChoices(for: field), id: \.self) { option in
+                                Text(SplashRuntimeOverrides.Field.label(option)).tag(option)
+                            }
                         }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .frame(maxWidth: 300, alignment: .leading)
                     }
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: 380, alignment: .leading)
                 }
-                Text("NVFP4 KV cache requires Qwen4. Splash Auto can use INT8 activations where supported; forcing INT8 is unavailable. ANE Yes permits Splash to select eligible prefill work.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
-            .disabled(model.inspection == nil || model.settingsFingerprint == nil || model.busy)
+            .disabled(runtimeControlsDisabled)
+            Text("Auto retains oMLX’s existing launch argument. Splash Auto can choose eligible INT8 activations; forced INT8 is unavailable. ANE Yes permits, but does not guarantee, Neural Engine prefill. NVFP4 is offered only for verified Qwen4 checkpoints.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             if let inspection = model.inspection {
                 Divider()
@@ -718,53 +779,125 @@ private struct MemoryView: View {
                 if let resident = inspection.policy.residentBytes, let streamed = inspection.policy.nonresidentBytes, resident + streamed > 0 {
                     ProgressView(value: Double(resident), total: Double(resident + streamed))
                         .accessibilityLabel("Estimated expert residency")
+                        .accessibilityValue("\(resident.readableBytes) resident, \(streamed.readableBytes) streamed")
                     Text("\(resident.readableBytes) resident · \(streamed.readableBytes) streamed")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 KeyValueGrid(items: [
-                    ("Expert policy", "\(inspection.policy.expertEffective) from \(inspection.policy.expertSource)"),
+                    ("Requested expert", expertRequestDescription),
+                    ("Effective expert", "\(inspection.policy.expertEffective) · \(inspection.policy.expertSource)"),
                     ("Expert resident", inspection.policy.expertPercent.isEmpty ? "Managed by Splash" : "\(inspection.policy.expertPercent)%"),
-                    ("PLE policy", "\(inspection.policy.pleEffective) from \(inspection.policy.pleSource)"),
+                    ("Requested PLE", pleRequestDescription),
+                    ("Effective PLE", "\(inspection.policy.pleEffective) · \(inspection.policy.pleSource)"),
                     ("Forwarded", inspection.policy.additions.isEmpty ? "No memory flags" : inspection.policy.additions.joined(separator: " ")),
                 ])
                 RuntimeOverridePreview(inspection: inspection)
                 ForEach(inspection.policy.warnings, id: \.self) { warning in
-                    Label(warning, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
-                        .font(.callout)
+                    InlineNotice(text: warning, tone: .warning)
                 }
             }
 
-            HStack {
+            Divider()
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Actions")
+                        .font(.headline)
+                    Text("Save affects the next load. Apply & Reload is the only action that requests a running-model refresh.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
                 Button {
                     Task { await model.dryRun() }
                 } label: {
                     Label("Preview resolution", systemImage: "play.slash")
                 }
                 .disabled(model.dryRunCommand == nil || model.busy)
+                .help("Preview the requested, effective, and forwarded settings")
             }
-            Toggle("Use this model’s saved oMLX memory preferences", isOn: $model.inheritanceApproved)
-                .disabled(model.settingsFingerprint == nil || model.busy)
+            AlignedControlRow(
+                "Saved oMLX preferences",
+                detail: "Opt in before an existing native off setting may request full residency for this model."
+            ) {
+                Toggle("Use this model’s saved oMLX memory preferences", isOn: $model.inheritanceApproved)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .disabled(model.settingsFingerprint == nil || model.busy)
+            }
             if model.hasUnsavedPolicyEdits {
-                Label(
-                    "Unsaved changes — Load, Save, and Apply & Reload will use these values.",
-                    systemImage: "exclamationmark.circle"
+                InlineNotice(
+                    text: "Unsaved changes — Load, Save, and Apply & Reload will use these values.",
+                    tone: .warning
                 )
-                .font(.callout)
-                .foregroundStyle(.orange)
             }
             HStack {
                 Button("Save for next load") { Task { await model.save() } }
                 Button("Reset companion override") { Task { await model.save(reset: true) } }
+                Spacer()
                 Button("Apply & Reload…", action: confirmReload).disabled(!model.canLoad(model.selectedID))
-            }.disabled(model.settingsFingerprint == nil || model.busy)
+            }
+            .disabled(model.settingsFingerprint == nil || model.busy)
             if model.inheritanceApproved {
                 Text("Saved oMLX off settings can request full residency on the next load.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if let feedback = model.feedback {
-                Text(feedback).font(.callout).foregroundStyle(.secondary)
-            }
+        }
+    }
+
+    private var expertControlsDisabled: Bool {
+        model.inspection?.moe.state != "supported" || model.busy
+    }
+
+    private var pleControlsDisabled: Bool {
+        model.inspection?.ple.state != "supported" || model.busy
+    }
+
+    private var runtimeControlsDisabled: Bool {
+        model.inspection == nil || model.settingsFingerprint == nil || model.busy
+    }
+
+    private var expertSupportMessage: String? {
+        supportMessage(for: model.inspection?.moe, kind: "routed-expert")
+    }
+
+    private var pleSupportMessage: String? {
+        supportMessage(for: model.inspection?.ple, kind: "PLE")
+    }
+
+    private func supportMessage(for capability: CapabilitySummary?, kind: String) -> String? {
+        if model.busy { return "Changes are paused while an oMLX operation is running." }
+        guard let capability else { return "Inspect this checkpoint to enable its \(kind) policy." }
+        switch capability.state {
+        case "supported": return nil
+        case "unsupported": return "Not applicable: \(capability.reason)"
+        default: return "Capability unknown: \(capability.reason)"
+        }
+    }
+
+    private var pleModeExplanation: String {
+        switch model.pleMode {
+        case "Disabled": return "Disabled requests a fully resident table after a verified memory-fit check."
+        case "Enabled": return "Enabled SSD-backs the full supported table with Splash’s automatic row cache."
+        default: return "Inherit and Enabled use the verified full-table streaming route with an automatic row cache."
+        }
+    }
+
+    private var expertRequestDescription: String {
+        switch model.expertMode {
+        case "Percentage": return "\(Int(model.expertPercent))% resident"
+        case "Fixed": return model.fixedMemory
+        case "Auto": return "Splash Auto"
+        case "All resident": return "Fully resident"
+        default: return "Inherit oMLX"
+        }
+    }
+
+    private var pleRequestDescription: String {
+        switch model.pleMode {
+        case "Enabled": return "Enabled · full-table streaming"
+        case "Disabled": return "Disabled · fully resident"
+        default: return "Inherit oMLX"
         }
     }
 
@@ -827,16 +960,7 @@ private struct LaunchView: View {
                 title: "Resolved command",
                 subtitle: "Argv is preserved as separate values; no shell interpolation"
             )
-            Text(model.commandText())
-                .font(.system(.body, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-                .background(Color(nsColor: .textBackgroundColor))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
-                }
+            MonospacedTextBlock(text: model.commandText())
             HStack {
                 Button {
                     let pasteboard = NSPasteboard.general
@@ -888,49 +1012,6 @@ private struct IntegrationView: View {
                 }
             }
             if !model.updateObject.isEmpty { JSONBlock(value: model.updateObject) }
-        }
-    }
-}
-
-private struct SectionHeader: View {
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.headline)
-            Text(subtitle).font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
-private struct StatusPill: View {
-    let text: String
-
-    var body: some View {
-        Text(text.capitalized)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(.quaternary, in: Capsule())
-    }
-}
-
-private struct KeyValueGrid: View {
-    let items: [(String, String)]
-
-    var body: some View {
-        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 20, verticalSpacing: 8) {
-            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                GridRow {
-                    Text(item.0)
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: 120, alignment: .leading)
-                    Text(item.1)
-                        .textSelection(.enabled)
-                        .lineLimit(2)
-                }
-            }
         }
     }
 }

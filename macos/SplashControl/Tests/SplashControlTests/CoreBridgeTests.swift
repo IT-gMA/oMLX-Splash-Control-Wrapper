@@ -81,6 +81,27 @@ struct CoreBridgeTests {
     }
 
     @Test
+    func helpGuideSearchesItsTypedContentWithoutASecondTextSource() throws {
+        let dryRun = try #require(HelpGuide.topics.first { $0.id == "dryrun" })
+        let commands = dryRun.blocks.compactMap { block -> String? in
+            if case .code(let text) = block { return text }
+            return nil
+        }
+        #expect(commands.count == 1)
+        #expect(commands[0].components(separatedBy: "\n").count == 4)
+        #expect(commands[0].contains("omlx-splash serve --model MODEL_ID --dry-run --json"))
+
+        let memory = try #require(HelpGuide.topics.first { $0.id == "memory" })
+        #expect(memory.blocks.contains { block in
+            if case .heading("Routed experts") = block { return true }
+            return false
+        })
+        #expect(memory.body == memory.blocks.flatMap(\.searchableText))
+        #expect(HelpGuide.topics(matching: "~/.omlx/splash-control/config.json").map(\.id) == ["memory"])
+        #expect(HelpGuide.topics(matching: "omlx-splash catalog --json").map(\.id).contains("cli"))
+    }
+
+    @Test
     func helpGuideShowsOnlyTheTwoDetectedVersions() {
         #expect(HelpGuide.versionLine(omlx: " 0.9.1rc2 ", splash: "2.1.3")
             == "Detected on this Mac: oMLX 0.9.1rc2 + Splash 2.1.3.")

@@ -2,12 +2,25 @@ import AppKit
 import SwiftUI
 
 struct EndpointSettingsView: View {
+    private enum Operation {
+        case status
+        case override
+    }
+
     @ObservedObject var model: DashboardModel
+    let checkOnAppear: Bool
     @State private var host = "127.0.0.1"
     @State private var port = "8000"
     @State private var report: [String: Any] = [:]
     @State private var busy = false
+    @State private var operation: Operation?
     @State private var errorMessage: String?
+    @State private var errorOrigin: Operation?
+
+    init(model: DashboardModel, checkOnAppear: Bool = true) {
+        self.model = model
+        self.checkOnAppear = checkOnAppear
+    }
 
     private var trimmedHost: String {
         host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -46,67 +59,117 @@ struct EndpointSettingsView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            LabeledContent("Detected in oMLX", value: address("configured_endpoint") ?? "Unavailable")
-            LabeledContent(hasOverride ? "Wrapper address (manual)" : "Wrapper address (automatic)",
-                           value: effectiveAddress ?? "Unavailable")
-            LabeledContent("Connection") {
-                Label(status, systemImage: statusSymbol)
-                    .foregroundStyle(statusColor)
-            }
-            if errorMessage == nil, report["lifecycle_allowed"] as? Bool == false, hasOverride {
-                Text("This address differs from the detected oMLX gateway. Lifecycle actions are disabled until they match.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            Divider()
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Host").font(.caption).foregroundStyle(.secondary)
-                    TextField("127.0.0.1", text: $host)
-                        .font(.system(.body, design: .monospaced))
+        Form {
+            Section("Gateway status") {
+                endpointRow("Detected in oMLX", value: address("configured_endpoint"))
+                endpointRow(
+                    hasOverride ? "Wrapper address (manual)" : "Wrapper address (automatic)",
+                    value: effectiveAddress
+                )
+                LabeledContent("Connection") {
+                    Label(status, systemImage: statusSymbol)
+                        .foregroundStyle(statusColor)
                 }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Port").font(.caption).foregroundStyle(.secondary)
-                    TextField("8000", text: $port)
-                        .font(.system(.body, design: .monospaced))
+                if errorMessage == nil, report["lifecycle_allowed"] as? Bool == false, hasOverride {
+                    InlineNotice(
+                        text: "This address differs from the detected oMLX gateway. Lifecycle actions are disabled until they match.",
+                        tone: .warning
+                    )
                 }
-                .frame(width: 105)
-            }
-            .textFieldStyle(.roundedBorder)
-            .disabled(busy)
-            Text("Use localhost, 127.0.0.1, or ::1 and a port from 1 to 65535. This changes only Splash Control’s HTTP address, not where oMLX listens.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack {
-                Button("Apply Override", systemImage: "checkmark.circle") {
-                    Task { await check(["--host", trimmedHost, "--port", port.trimmingCharacters(in: .whitespacesAndNewlines)]) }
-                }
-                .disabled(!validOverride || busy || model.busy)
-                Button("Use Automatic", systemImage: "arrow.counterclockwise") {
-                    Task { await check(["--reset"]) }
-                }
-                .disabled(!hasOverride || busy || model.busy)
-            }
-            HStack {
-                Button("Check Connection", systemImage: "arrow.clockwise") { Task { await check() } }
+                HStack {
+                    Button("Check Connection", systemImage: "arrow.clockwise") {
+                        Task { await check() }
+                    }
                     .disabled(busy)
-                Button("Copy Address", systemImage: "doc.on.doc") {
-                    guard let effectiveAddress else { return }
-                    let clipboard = NSPasteboard.general
-                    clipboard.clearContents()
-                    clipboard.setString(effectiveAddress, forType: .string)
+                    Button("Copy Address", systemImage: "doc.on.doc") {
+                        guard let effectiveAddress else { return }
+                        let clipboard = NSPasteboard.general
+                        clipboard.clearContents()
+                        clipboard.setString(effectiveAddress, forType: .string)
+                    }
+                    .disabled(effectiveAddress == nil)
+                    Spacer()
+                    if operation == .status {
+                        ProgressView("Checking…")
+                            .controlSize(.small)
+                    }
                 }
-                .disabled(effectiveAddress == nil)
-                if busy { ProgressView().controlSize(.small) }
+                if let errorMessage, errorOrigin == .status {
+                    InlineNotice(text: errorMessage, tone: .warning)
+                }
             }
-            if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.triangle")
-                    .font(.callout)
+
+            Section("Manual loopback override") {
+                LabeledContent("Host") {
+                    TextField("", text: $host)
+                        .font(.system(.body, design: .monospaced))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 210)
+                        .accessibilityLabel("Host")
+                }
+                .disabled(busy)
+                LabeledContent("Port") {
+                    TextField("", text: $port)
+                        .font(.system(.body, design: .monospaced))
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 92)
+                        .accessibilityLabel("Port")
+                }
+                .disabled(busy)
+                Text("Use localhost, 127.0.0.1, or ::1 and a port from 1 to 65535. This changes only Splash Control’s HTTP address, not where oMLX listens.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if !validOverride {
+                    InlineNotice(
+                        text: "Enter an accepted loopback host and a port from 1 to 65535.",
+                        tone: .warning
+                    )
+                }
+                HStack {
+                    Button("Apply Override", systemImage: "checkmark.circle") {
+                        Task {
+                            await check([
+                                "--host",
+                                trimmedHost,
+                                "--port",
+                                port.trimmingCharacters(in: .whitespacesAndNewlines),
+                            ])
+                        }
+                    }
+                    .disabled(!validOverride || busy || model.busy)
+                    Button("Use Automatic", systemImage: "arrow.counterclockwise") {
+                        Task { await check(["--reset"]) }
+                    }
+                    .disabled(!hasOverride || busy || model.busy)
+                    Spacer()
+                    if operation == .override {
+                        Text("Updating…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let errorMessage, errorOrigin == .override {
+                    InlineNotice(text: errorMessage, tone: .warning)
+                }
             }
         }
+        .formStyle(.grouped)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task { await check() }
+        .task {
+            guard checkOnAppear else { return }
+            await check()
+        }
+    }
+
+    private func endpointRow(_ title: String, value: String?) -> some View {
+        LabeledContent(title) {
+            Text(value ?? "Unavailable")
+                .foregroundStyle(value == nil ? .secondary : .primary)
+                .textSelection(.enabled)
+                .multilineTextAlignment(.trailing)
+                .frame(maxWidth: 270, alignment: .trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func address(_ key: String) -> String? {
@@ -120,8 +183,13 @@ struct EndpointSettingsView: View {
     private func check(_ options: [String] = []) async {
         guard !busy, options.isEmpty || !model.busy else { return }
         busy = true
+        operation = options.isEmpty ? .status : .override
         errorMessage = nil
-        defer { busy = false }
+        errorOrigin = nil
+        defer {
+            busy = false
+            operation = nil
+        }
         do {
             let response = try await CoreBridge.locate().run(
                 CoreCommand(arguments: ["connection", "--json"] + options)
@@ -133,12 +201,16 @@ struct EndpointSettingsView: View {
             port = String(fields?["port"] as? Int ?? 8000)
             model.lifecycleEndpointAllowed = response["lifecycle_allowed"] as? Bool ?? false
             errorMessage = response["override_error"] as? String
+            if errorMessage != nil { errorOrigin = .override }
             if !options.isEmpty {
                 model.invalidateCatalog()
                 await model.refreshModels()
             }
         } catch {
-            if !Task.isCancelled { errorMessage = error.localizedDescription }
+            if !Task.isCancelled {
+                errorMessage = error.localizedDescription
+                errorOrigin = options.isEmpty ? .status : .override
+            }
         }
     }
 }

@@ -18,6 +18,7 @@ Last updated: 2026-12-14
 | Routed expert `auto`/`off`/fixed | Splash `1.8.0` | Resolver preview and streaming launcher fixtures; full-residency fit is pending |
 | Runtime PLE counters | Splash `1.8.0` `/status` | Pending verified access to child runtime counters; forwarded policy and load lifecycle are verified |
 | Runtime expert store/counter evidence | Splash `1.8.0` `/status` | Pending verified access to child runtime counters; forwarded policy and load lifecycle are verified |
+| Native Main, Settings, and Help visual hierarchy | Fixture-backed SwiftUI snapshots plus installed read-only AX on Apple Silicon macOS | Aligned Memory/editor/evidence/action groups, grouped settings, and typed offline Help; 2026-12-14 live app-install evidence, with no model lifecycle claim |
 | oMLX forwards expert/PLE flags | oMLX `v0.8.6rc1` | No |
 | Qwen4 PLE architecture/table | Bounded live safetensors headers | `12,800,286,722` bytes verified in local checkpoint |
 | Qwen4 MoE expert bytes | Bounded live safetensors headers | `18,119,393,280` bytes verified in local checkpoint |
