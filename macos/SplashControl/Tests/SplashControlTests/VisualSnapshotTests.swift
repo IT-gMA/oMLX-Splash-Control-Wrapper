@@ -10,6 +10,14 @@ struct VisualSnapshotTests {
     func mainViewsRenderAtConstrainedAndWideSizes() throws {
         let (model, defaults, suite) = try fixtureDashboard()
         defer { defaults.removePersistentDomain(forName: suite) }
+        model.activeTab = "Overview"
+        try render(
+            ContentView(model: model, liveUpdates: false)
+                .frame(width: 980, height: 640),
+            name: "main-overview-model-actions",
+            size: CGSize(width: 980, height: 640)
+        )
+        model.activeTab = "Memory"
         try render(
             ContentView(model: model, liveUpdates: false)
                 .frame(width: 980, height: 640),

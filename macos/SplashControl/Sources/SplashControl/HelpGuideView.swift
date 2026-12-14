@@ -63,7 +63,7 @@ enum HelpGuide {
             blocks: [
                 .lead("Each inspector tab keeps a different kind of evidence close to the selected checkpoint."),
                 .list([
-                    "Overview — exact ID, assigned engine, format, architecture, checkpoint path, Splash compatibility verdict, and capability evidence (routed experts / PLE table) from bounded checkpoint-header inspection.",
+                    "Overview — exact ID, assigned engine, format, architecture, checkpoint path, Splash compatibility verdict, and capability evidence (routed experts / PLE table) from bounded checkpoint-header inspection. The copy icon copies the exact oMLX ID; the folder icon opens the saved model folder. A qualified model header opens its Hugging Face repository in the default browser.",
                     "Memory — per-field expert and PLE policy controls with a resolved preview. Loading the selected model saves any unsaved Memory edits first, so the controls are what actually load; changing policy for a loaded model requires an explicit reload through oMLX.",
                     "Runtime — read-only oMLX status, refreshed at the interval in Settings only while the tab is visible and the app is active. Missing metrics stay “unknown”, never zero.",
                     "Launch CLI — the resolved `omlx-splash serve` command as separate argv values (no shell interpolation), with copy and dry-run actions.",

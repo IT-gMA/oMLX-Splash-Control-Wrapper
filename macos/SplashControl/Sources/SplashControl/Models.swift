@@ -53,6 +53,30 @@ struct ModelSummary: Identifiable, Hashable, Sendable {
     var canInspectSplashPolicy: Bool { isSplash || isSplashEligible }
     var needsSavedSplashAssignment: Bool { !isSplash && (engine != nil || format != "gguf") }
 
+    var huggingFaceRepositoryID: String? {
+        let candidates = [displayName, id]
+        return candidates.first { candidate in
+            let parts = candidate.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }) else { return false }
+            let allowed = CharacterSet(charactersIn:
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+            )
+            return parts.allSatisfy { part in
+                part.unicodeScalars.allSatisfy { allowed.contains($0) }
+            }
+        }
+    }
+
+    var huggingFaceURL: URL? {
+        huggingFaceRepositoryID.flatMap { URL(string: "https://huggingface.co/\($0)") }
+    }
+
+    var provider: String? {
+        let qualifiedName = displayName.contains("/") ? displayName : id
+        let parts = qualifiedName.split(separator: "/", maxSplits: 1)
+        return parts.count == 2 ? String(parts[0]) : nil
+    }
+
     static func parse(_ value: Any) -> ModelSummary? {
         guard let object = value as? [String: Any],
               let id = object["id"] as? String,

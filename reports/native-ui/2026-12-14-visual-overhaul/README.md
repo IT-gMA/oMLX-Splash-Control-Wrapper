@@ -20,6 +20,7 @@ changed. Current evidence was rendered from the updated worktree.
 | Surface | Baseline | Current |
 | --- | --- | --- |
 | Main → Memory, 980×640, light | ![Baseline Main minimum](screenshots/baseline/main-memory-minimum-light.png) | ![Current Main minimum](screenshots/current/main-memory-minimum-light.png) |
+| Main → Overview model actions, 980×640, light | — | ![Current model actions](screenshots/current/main-overview-model-actions-light.png) |
 | Main → Memory, 1320×800, dark | ![Baseline Main wide dark](screenshots/baseline/main-memory-wide-dark.png) | ![Current Main wide dark](screenshots/current/main-memory-wide-dark.png) |
 | Main → Memory actions, 980×640 after scroll, light | — | ![Current Main actions](screenshots/current/main-memory-actions-minimum-light.png) |
 | Settings → General, 540×440, light | ![Baseline General](screenshots/baseline/settings-general-light.png) | ![Current General](screenshots/current/settings-general-light.png) |
@@ -131,6 +132,53 @@ The immediately previous live app is retained at:
 This follow-up did not load, unload, save, dry-run, reload, or otherwise
 mutate model or oMLX integration state.
 
+## Follow-up: model detail actions
+
+The staged Overview pass adds:
+
+- A copy icon beside Exact ID. It copies the exact oMLX `id` and becomes a
+  checkmark for 1.5 seconds after a successful clipboard write.
+- A folder icon beside Path. An existing directory opens directly; a
+  checkpoint file opens its containing folder in the Mac's default file
+  viewer. Missing or relative paths report an error.
+- A View on Hugging Face header button derived only from a safe, qualified
+  `owner/repository` catalog identity. The link underlines on hover and local
+  identities remain unavailable instead of being guessed.
+
+The 980×640 fixture capture above shows all three affordances. All 36 Swift
+tests pass, including isolated clipboard, path-resolution, and URL-validation
+regressions. The signed staged executable had SHA-256
+`6a4c1628245c723848e9b2e82c5ca4c2aa36e68ce1792ea8ec93f024a3b2b512`; its plist
+and strict signature checks passed.
+
+### Live model detail verification
+
+The separately authorized app-only replacement followed. The current
+`/Applications` executable matches that SHA-256, and both live and rollback
+bundles passed strict signature verification.
+
+Read-only live AX evidence confirmed:
+
+- The Inkling Exact ID row exposed `Copy Exact ID` with help text for
+  `Inkling-2-Mini-oQ4e-mtp`; activation changed it to `Copied Exact ID`.
+- The selected model Path exposed `Open model folder in Finder`. Opening the
+  Qwen3.8 checkpoint path created a Finder window titled
+  `Qwen3.8-27B-Uncensored-oQ4e-mtp`, which was closed after verification.
+- The Bonsai header exposed
+  `Open prism-ml/Ternary-Bonsai-2.5-27B-PQ2_0 on Hugging Face`.
+- The Inkling header exposed
+  `Open mlx-community/Inkling-2-Mini-oQ4e-mtp on Hugging Face`.
+
+The browser links were identified but not followed during this verification.
+The immediately previous app is retained at:
+
+```text
+~/.omlx/splash-control/backups/model-detail-actions-live-20261214-1225/Splash Control.app
+```
+
+The app was left open with Inkling selected. No model lifecycle or oMLX
+integration mutation was performed.
+
 ## Not verified
 
 - Interactive Tab/Shift-Tab traversal, actual VoiceOver traversal/name/value,
@@ -140,4 +188,6 @@ mutate model or oMLX integration state.
   native live endpoint/model states were not exercised. These remain separate
   from this fixture pass.
 
-No live evidence is claimed.
+The explicit live installation checks above are separate from the fixture
+evidence; the model-detail action pass now has both fixture and read-only live
+AX evidence.

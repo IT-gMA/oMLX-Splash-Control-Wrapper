@@ -22,7 +22,6 @@ final class DashboardModel: ObservableObject {
     @Published var models: [ModelSummary] = []
     @Published var selectedID: String?
     @Published var inspection: InspectionSummary?
-    @Published var statusObject: [String: Any] = [:]
     @Published var showingDoctor = false
     @Published private(set) var doctorRunning = false
     @Published private(set) var doctorError: String?
@@ -51,6 +50,7 @@ final class DashboardModel: ObservableObject {
     }
     @Published var modelFormatFilter: String?
     @Published var modelArchitectureFilter: String?
+    @Published var modelProviderFilter: String?
     @Published var expertMode = "Inherit"
     @Published var expertPercent = 70.0
     @Published var fixedMemory = "12G"
@@ -133,6 +133,7 @@ final class DashboardModel: ObservableObject {
         return eligibleModels.filter {
             (modelFormatFilter == nil || modelFormatFilter == $0.libraryFormat)
                 && (modelArchitectureFilter == nil || modelArchitectureFilter == $0.libraryArchitecture)
+                && (modelProviderFilter == nil || modelProviderFilter == $0.provider)
                 && (query.isEmpty || $0.id.localizedCaseInsensitiveContains(query)
                     || $0.displayName.localizedCaseInsensitiveContains(query))
         }
@@ -142,6 +143,12 @@ final class DashboardModel: ObservableObject {
         var options = Set(eligibleModels.compactMap(\.libraryArchitecture))
         if let modelArchitectureFilter { options.insert(modelArchitectureFilter) }
         return options.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    var modelProviders: [String] {
+        guard catalogAvailable else { return [] }
+        return Set(models.lazy.filter(\.isSplashEligible).compactMap(\.provider))
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     var hiddenLoadedModel: ModelSummary? {
@@ -181,6 +188,9 @@ final class DashboardModel: ObservableObject {
             self.feedback = "\(selected.displayName) is idle; oMLX released it."
         }
         let eligible = eligibleModels
+        if let provider = modelProviderFilter, !eligible.contains(where: { $0.provider == provider }) {
+            modelProviderFilter = nil
+        }
         if selectedID == nil || !eligible.contains(where: { $0.id == selectedID }) {
             let previous = selectedID
             selectedID = eligible.first?.id
@@ -196,6 +206,7 @@ final class DashboardModel: ObservableObject {
         catalogGeneration += 1
         catalogAvailable = false
         offline = true
+        modelProviderFilter = nil
         selectedID = nil
         resetPolicyEditor()
         runtimeObject = [:]
@@ -266,7 +277,6 @@ final class DashboardModel: ObservableObject {
                   let rows = object["models"] as? [[String: Any]] else {
                 throw BridgeError.invalidJSON
             }
-            statusObject = object
             applyCatalog(source: source, rows: rows.compactMap(ModelSummary.parse))
         } catch is CancellationError {
             return
@@ -326,7 +336,6 @@ final class DashboardModel: ObservableObject {
             let object = try await bridge.run(command)
             guard self.isCurrentInspectionTarget(model), !Task.isCancelled else { return }
             self.inspection = InspectionSummary.parse(object)
-            self.statusObject["last_dry_run"] = object
         }
     }
 
@@ -359,7 +368,6 @@ final class DashboardModel: ObservableObject {
             let reply = try await bridge.run(
                 .load(model: target.id, assignSplash: target.needsSavedSplashAssignment)
             )
-            self.statusObject["last_load"] = reply
             self.feedback = reply["state"] as? String == "already_loaded"
                 ? "\(target.displayName) is already loaded."
                 : "\(target.displayName) is loaded in oMLX."
@@ -421,8 +429,7 @@ final class DashboardModel: ObservableObject {
             }
             self.feedback = reset ? "Companion override removed." : "Saved for the next load."
             if reload {
-                let reply = try await bridge.run(.load(model: model.id, reload: true, assignSplash: assignSplash))
-                self.statusObject["last_load"] = reply
+                _ = try await bridge.run(.load(model: model.id, reload: true, assignSplash: assignSplash))
                 self.feedback = "Reload requested through oMLX."
             }
         }

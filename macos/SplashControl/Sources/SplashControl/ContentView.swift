@@ -372,7 +372,7 @@ private struct SidebarView: View {
     let showSampling: (ModelSummary) -> Void
 
     private var activeFilters: [String] {
-        [model.modelFormatFilter, model.modelArchitectureFilter].compactMap { $0 }
+        [model.modelFormatFilter, model.modelArchitectureFilter, model.modelProviderFilter].compactMap { $0 }
     }
 
     var body: some View {
@@ -393,6 +393,8 @@ private struct SidebarView: View {
                         Button("Clear filters") {
                             model.modelFormatFilter = nil
                             model.modelArchitectureFilter = nil
+                            model.modelProviderFilter = nil
+                            Task { await model.refreshModels() }
                         }
                         .buttonStyle(.borderless)
                     }
@@ -470,6 +472,13 @@ private struct SidebarView: View {
                 }
             }
             .pickerStyle(.menu)
+            Picker("Provider", selection: $model.modelProviderFilter) {
+                Text("All providers").tag(nil as String?)
+                ForEach(model.modelProviders, id: \.self) { provider in
+                    Text(provider).tag(Optional(provider))
+                }
+            }
+            .pickerStyle(.menu)
         } label: {
             Label("Sort and filter models", systemImage: "line.3.horizontal.decrease.circle")
                 .labelStyle(.iconOnly)
@@ -534,23 +543,26 @@ private struct ModelRow: View {
             .frame(width: 30, height: 30)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.displayName)
+                Text(model.id.split(separator: "/").last ?? model.id[...])
                     .font(.body)
                     .lineLimit(2)
                     .foregroundStyle(selected ? Color.white : Color(nsColor: .labelColor))
-                if selected {
+                HStack(spacing: 6) {
                     Text(subtitle)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.8))
-                } else {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(model.loading || model.loaded
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                        .foregroundStyle(!selected && (model.loading || model.loaded)
                             ? Color(nsColor: .labelColor)
-                            : Color(nsColor: .secondaryLabelColor))
+                            : selected ? Color.white.opacity(0.8) : Color(nsColor: .secondaryLabelColor))
+                    Spacer(minLength: 0)
+                    if let provider = model.provider {
+                        Text(provider)
+                            .lineLimit(1)
+                    }
                 }
+                .font(.caption.weight(selected ? .medium : .regular))
+                .foregroundStyle(selected ? Color.white.opacity(0.8) : Color(nsColor: .secondaryLabelColor))
             }
-            Spacer(minLength: 0)
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
@@ -568,10 +580,16 @@ private struct DetailHeader: View {
                 Text(model.displayName)
                     .font(.title2.weight(.semibold))
                     .lineLimit(2)
-                Text(model.id)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+                HuggingFaceLink(
+                    url: model.huggingFaceURL,
+                    repositoryID: model.huggingFaceRepositoryID
+                ) { message in
+                    NSApp.presentError(NSError(
+                        domain: "SplashControl.ModelRepository",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: message]
+                    ))
+                }
             }
             Spacer()
             Label(
@@ -588,6 +606,36 @@ private struct DetailHeader: View {
     }
 }
 
+private struct HuggingFaceLink: View {
+    let url: URL?
+    let repositoryID: String?
+    let reportError: (String) -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            guard let url, NSWorkspace.shared.open(url) else {
+                reportError("Could not open this model on Hugging Face.")
+                return
+            }
+        } label: {
+            Label("View on Hugging Face", systemImage: "arrow.up.right.square")
+                .underline(hovering)
+        }
+        .buttonStyle(.plain)
+        .font(.caption)
+        .foregroundStyle(url == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.accentColor))
+        .disabled(url == nil)
+        .onHover { hovering = $0 }
+        .help(url == nil
+            ? "No qualified Hugging Face owner/repository ID is available."
+            : "Open \(repositoryID ?? "model") on Hugging Face")
+        .accessibilityLabel(url == nil
+            ? "Hugging Face link unavailable"
+            : "Open \(repositoryID ?? "model") on Hugging Face")
+    }
+}
+
 private struct OverviewView: View {
     @ObservedObject var model: DashboardModel
     let selected: ModelSummary
@@ -598,13 +646,22 @@ private struct OverviewView: View {
                 title: "Checkpoint",
                 subtitle: "Exact oMLX identity and bounded metadata evidence"
             )
-            KeyValueGrid(items: [
-                ("Exact ID", selected.id),
-                ("Assigned engine", selected.engine ?? "No saved assignment"),
-                ("Format", model.inspection?.format ?? selected.format),
-                ("Architecture", model.inspection?.architecture ?? selected.architecture),
-                ("Path", model.inspection?.path ?? selected.path),
-            ])
+            KeyValueGrid(
+                items: [
+                    KeyValueItem("Exact ID", selected.id, action: .copy),
+                    KeyValueItem("Assigned engine", selected.engine ?? "No saved assignment"),
+                    KeyValueItem("Format", model.inspection?.format ?? selected.format),
+                    KeyValueItem("Architecture", model.inspection?.architecture ?? selected.architecture),
+                    KeyValueItem(
+                        "Path",
+                        model.inspection?.path ?? selected.path,
+                        action: (model.inspection?.path ?? selected.path).isEmpty
+                            ? nil
+                            : .openModelFolder
+                    ),
+                ],
+                reportError: { model.errorMessage = $0 }
+            )
             if let eligibility = selected.splashEligibility {
                 Divider()
                 SectionHeader(title: "Splash compatibility", subtitle: eligibility.reason)

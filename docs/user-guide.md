@@ -20,7 +20,7 @@ format and model architecture. Loading a model does not move it. Right-click
 a row to request Load or Unload, inspect saved oMLX sampling overrides,
 refresh that model’s information, or copy its run command.
 Long variant-bearing names wrap in the sidebar, while the exact oMLX ID remains
-available in the detail header, copy paths, and accessibility text.
+available in the Overview table, copy paths, and accessibility text.
 Press **⌘S** to hide or show the sidebar; the native toolbar control and View
 menu command use the same state.
 
@@ -39,7 +39,14 @@ its gateway. The library refreshes once it reconnects.
   model IDs are shown; display names are never used as identity.
 - **Overview** — exact ID, engine, format, architecture, checkpoint path,
   capability evidence (routed experts / PLE table), and exact byte counts from
-  bounded checkpoint-header inspection.
+  bounded checkpoint-header inspection. Use the copy icon beside **Exact ID**
+  to copy the oMLX model ID, or the folder icon beside **Path** to open the
+  saved model folder in Finder.
+
+The model header replaces the redundant ID subtitle with **View on Hugging
+Face** when oMLX provides a valid qualified `owner/repository` display name.
+Opening it uses the Mac's default browser. Local or unqualified display names
+remain explicitly unavailable rather than producing a guessed URL.
 - **Memory** — aligned per-field policy controls, followed by requested versus
   resolved evidence and a separate Preview/Save/Reset/Apply action area.
 - **Runtime** — read-only oMLX status JSON, refreshed at the interval in Settings

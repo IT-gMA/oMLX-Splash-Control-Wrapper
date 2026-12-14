@@ -21,6 +21,9 @@
   fixture-backed minimum/wide light/dark render evidence.
 - Added **⌘S** as a shared Main-window sidebar toggle, synchronized with the
   native sidebar toolbar control.
+- Added Overview actions for copying the exact oMLX ID and opening the saved
+  model folder in the Mac's default file viewer, plus a guarded Hugging Face
+  repository link in the model header.
 - Added generated CLI reference (`docs/cli.md` via `splash_control.docs --check`) and the full offline documentation set.
 - Hardened live discovery: cache-only/stale discovery rows no longer fail the whole catalog; unsupported capabilities report `not_applicable` instead of migration warnings.
 - Gate E live activation and Gate F inference validation are pending.

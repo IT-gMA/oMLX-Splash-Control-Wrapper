@@ -232,3 +232,101 @@ validation remain pending.
   sidebar visible.
 - No Load, Dry Run, Save, Reload, Unload, endpoint override, oMLX setting,
   model lifecycle, upstream, commit, or push action was performed.
+
+## Model detail actions (staged, 14 December 2026)
+
+- Added an inline copy icon to Overview's **Exact ID** row. Copying uses the
+  exact oMLX `id`, reports clipboard failure through the existing app error
+  alert, and changes to a temporary checkmark after success.
+- Added a folder icon to **Path** that opens an existing model directory in
+  the Mac's default file viewer. For a checkpoint file path, it opens the
+  containing folder. Missing or relative paths fail explicitly.
+- Replaced the redundant model header ID subtitle with **View on Hugging
+  Face**. A link is offered only when the catalog display name or exact ID is
+  a safe, qualified `owner/repository`; hover underlines the button. Unknown
+  local identities are shown as unavailable rather than guessing a URL.
+- `swift test` passed all 36 tests, including isolated pasteboard copy,
+  directory/file path resolution, URL qualification/rejection, and the
+  offscreen Main → Overview render. The model action implementation and
+  latest app remain staged in this task; the installed app has not been
+  replaced.
+- Rebuilt `.build/package/Splash-Control.app` from the integrated worktree.
+  Plist lint and strict ad hoc signature verification passed. The staged
+  executable SHA-256 is
+  `6a4c1628245c723848e9b2e82c5ca4c2aa36e68ce1792ea8ec93f024a3b2b512`.
+  No live install, Git commit, or push was authorized or performed.
+
+### Model detail actions live deployment
+
+- Replaced only the installed Splash Control app with the verified model-action
+  build and relaunched it. The installed executable matches staged SHA-256
+  `6a4c1628245c723848e9b2e82c5ca4c2aa36e68ce1792ea8ec93f024a3b2b512`.
+- The immediately previous live app is retained at
+  `~/.omlx/splash-control/backups/model-detail-actions-live-20261214-1225/Splash Control.app`.
+  Both live and rollback bundles passed strict signature verification, and
+  the live plist lint passed.
+- Read-only live AX verification found the exact-ID copy control, the model
+  folder control, and repository-specific Hugging Face header labels. The
+  copy control changed to **Copied Exact ID** after copying
+  `Inkling-2-Mini-oQ4e-mtp`. The folder control opened a Finder window named
+  `Qwen3.8-27B-Uncensored-oQ4e-mtp`, which was then closed. The
+  `prism-ml/Ternary-Bonsai-2.5-27B-PQ2_0` and
+  `mlx-community/Inkling-2-Mini-oQ4e-mtp` Hugging Face targets were visible
+  without following the browser link.
+- No Load, Dry Run, Save, Reload, Unload, endpoint override, oMLX setting,
+  model lifecycle, upstream, commit, or push action was performed. The main
+  Splash Control window was left open on Inkling.
+
+## Native wrapper memory optimisation (staged, 14 December 2026)
+
+- Removed DashboardModel's unread full-response store. Catalog refresh still
+  keeps typed model rows, Dry Run still keeps the parsed inspection, and load
+  and reload still use the existing bridge, feedback, and error handling.
+- Compared optimized builds of the same Swift model and bridge with an isolated,
+  synthetic CLI. Across five runs per variant, each with twelve catalog
+  refreshes, median settled process footprint was 3.48 → 3.47 MiB for 13
+  rows, 7.00 → 6.69 MiB for 1,000, and 57.00 → 53.59 MiB for 6,000.
+  The 13-row difference was within noise. At 6,000 rows, three separate
+  allocator runs per variant measured 4.923 → 3.012 MiB of live heap at
+  refresh twelve, stable from refresh eight. Physical footprint still
+  rose across that synthetic stress batch; live heap did not show the same
+  trend. These are Swift harness results, not installed app or model RAM.
+- All 33 Swift tests passed. In signed fixture-only bundles, three
+  Settings and Help open/close cycles left both builds at about 51 MB
+  according to the macOS footprint tool. Runtime poll
+  cadence was not verified interactively: the staged driver selected Runtime
+  but did not observe a status call. No polling or helper behavior was
+  changed. The installed app, gateway, and model settings were untouched.
+
+### Memory optimisation live deployment
+
+- Atomically replaced only the signed Splash Control app bundle and relaunched
+  it. The installed executable matches the staged SHA-256
+  `620b472fecf348e40313185435d3c1e4e8b95d592bb442a329a80be48451234f`.
+- The previous signed app is retained under
+  `~/.omlx/splash-control/backups/memory-optimisation-live-20261214-114954.yVspD0/Splash Control.app`.
+  The installed and rollback signatures and installed plist passed validation.
+- oMLX settings, model settings, and companion config had identical hashes
+  before and after. No server restart, model load/unload, Git commit, or push.
+
+### Sidebar model IDs live deployment
+
+- Sidebar rows show the model ID without its provider prefix, with the format
+  leading and provider trailing on the second line. Exact IDs and search
+  remain unchanged. All 33 Swift tests passed.
+- The signed app-only update was installed and relaunched. Its executable
+  SHA-256 is `50e800e55998cca001d2363060a057386360a78146e3e2587eb1c55b1c964285`.
+  The previous signed bundle is under
+  `~/.omlx/splash-control/backups/sidebar-model-id-live-20261214-120143.xCKc6T/`.
+  Live discovery returned 14 models with only MarkItDown loaded.
+
+### Provider filter live deployment
+
+- Added a dynamic Provider filter derived from eligible live catalog rows.
+  Clear filters resets the selection and reloads discovery. All 34 Swift
+  tests passed, including provider deduplication and stale-filter removal.
+- Installed and reopened the signed app-only build
+  (SHA-256 `1f01c84acbb2f6d7d96f5026d50766f9b76b9fce3414de0a34426e0509b31ddd`).
+  Live discovery returned 14 rows and five named providers among eligible
+  rows. The previous bundle is in
+  `~/.omlx/splash-control/backups/provider-filter-live-20261214-120559.lVp3Wc/`.
