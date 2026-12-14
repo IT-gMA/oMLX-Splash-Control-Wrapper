@@ -6,15 +6,21 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var phase
     @StateObject private var connection = OMLXConnection()
     @State private var samplingTarget: ModelSummary?
+    @Binding private var sidebarVisibility: NavigationSplitViewVisibility
     let liveUpdates: Bool
 
-    init(model: DashboardModel, liveUpdates: Bool = true) {
+    init(
+        model: DashboardModel,
+        sidebarVisibility: Binding<NavigationSplitViewVisibility> = .constant(.all),
+        liveUpdates: Bool = true
+    ) {
         self.model = model
+        self._sidebarVisibility = sidebarVisibility
         self.liveUpdates = liveUpdates
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $sidebarVisibility) {
             SidebarView(model: model, connection: connection, showSampling: { samplingTarget = $0 })
         } detail: {
             detail

@@ -103,6 +103,34 @@ closed. No Load, Dry Run, Save, Reset, Reload, Unload, endpoint override,
 oMLX settings edit, model lifecycle, upstream operation, Git commit, or push
 was performed.
 
+## Follow-up: Command-S sidebar toggle
+
+The follow-up build adds one View-menu command:
+`⌘S` toggles Main's left sidebar and shares the exact visibility binding used
+by the native sidebar toolbar control.
+
+Verification:
+
+- All 33 Swift tests in five suites passed, including a direct toggle-state
+  regression test.
+- The updated staged bundle passed plist lint and strict signature
+  verification with executable SHA-256
+  `50de2250f335bef5dbd5e15177aa3b2e2ade85f7d77f8f64804a23cb7cc00180`.
+- The current live `/Applications` executable matches that hash and passes
+  strict signature verification.
+- Live AX observation after the first `⌘S` showed the 255 pt sidebar removed
+  and the toolbar action changed to Show Sidebar. The second `⌘S` restored
+  the sidebar and changed the action to Hide Sidebar. It was left visible.
+
+The immediately previous live app is retained at:
+
+```text
+~/.omlx/splash-control/backups/cmd-s-sidebar-live-20261214-1026/Splash Control.app
+```
+
+This follow-up did not load, unload, save, dry-run, reload, or otherwise
+mutate model or oMLX integration state.
+
 ## Not verified
 
 - Interactive Tab/Shift-Tab traversal, actual VoiceOver traversal/name/value,

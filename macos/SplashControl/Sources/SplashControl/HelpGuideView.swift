@@ -86,7 +86,7 @@ enum HelpGuide {
                     "Confirm before loading a model — on by default. Turning it off skips the routine Load prompt. The app still asks before saving unsaved Memory edits or a required Splash engine assignment in oMLX. Unload and Apply & Reload still ask for confirmation.",
                 ]),
                 .heading("Shortcuts"),
-                .paragraph("Press ⌘⌥H to open Splash Control Help, ⌘, for Settings, or ⌘R to refresh the library."),
+                .paragraph("Press ⌘S to hide or show the Main model sidebar, ⌘⌥H to open Splash Control Help, ⌘, for Settings, or ⌘R to refresh the library."),
             ]
         ),
         HelpTopic(

@@ -203,3 +203,32 @@ validation remain pending.
 - No Load, Dry Run, Reload, Save, Reset, Unload, override, oMLX settings
   edit, model lifecycle, or upstream action was performed. The repository
   remains uncommitted and no Git remote was used.
+
+### Command-S sidebar shortcut checkpoint
+
+- Added `⌘S` as a View-menu command backed by the same
+  `NavigationSplitViewVisibility` binding as the native toolbar sidebar
+  control. Hiding and showing therefore stay synchronized.
+- Added a focused toggle test and documented the shortcut in Settings, the
+  offline Help article, user guide, compatibility matrix, and changelog.
+- `(cd macos/SplashControl && swift test)` passed all 33 tests in five
+  suites; `git diff --check` passed.
+- Rebuilt and strictly signed the staged app. Its executable SHA-256 is
+  `50de2250f335bef5dbd5e15177aa3b2e2ade85f7d77f8f64804a23cb7cc00180`;
+  plist lint and strict signature verification passed.
+
+### Command-S live push checkpoint
+
+- Replaced the installed app atomically with the Command-S build. The
+  immediately previous live bundle is retained at
+  `~/.omlx/splash-control/backups/cmd-s-sidebar-live-20261214-1026/Splash Control.app`.
+- Both the staged and installed executables match SHA-256
+  `50de2250f335bef5dbd5e15177aa3b2e2ade85f7d77f8f64804a23cb7cc00180`;
+  both live and rollback bundles passed strict signature verification and
+  the live plist lint passed.
+- In the `/Applications` app, `⌘S` hid the 255 pt sidebar and changed the
+  native toolbar action to Show Sidebar; a second `⌘S` restored the sidebar
+  and changed the action to Hide Sidebar. The main window was left with the
+  sidebar visible.
+- No Load, Dry Run, Save, Reload, Unload, endpoint override, oMLX setting,
+  model lifecycle, upstream, commit, or push action was performed.

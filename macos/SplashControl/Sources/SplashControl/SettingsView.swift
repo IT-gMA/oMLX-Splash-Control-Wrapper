@@ -82,7 +82,7 @@ struct SettingsView: View {
 
             Section {
                 HStack(spacing: 8) {
-                    Text("Settings ⌘, · Refresh ⌘R")
+                    Text("Sidebar ⌘S · Settings ⌘, · Refresh ⌘R")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()

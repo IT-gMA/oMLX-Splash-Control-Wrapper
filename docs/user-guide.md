@@ -21,6 +21,8 @@ a row to request Load or Unload, inspect saved oMLX sampling overrides,
 refresh that model’s information, or copy its run command.
 Long variant-bearing names wrap in the sidebar, while the exact oMLX ID remains
 available in the detail header, copy paths, and accessibility text.
+Press **⌘S** to hide or show the sidebar; the native toolbar control and View
+menu command use the same state.
 
 Splash Control reads the local gateway port from oMLX’s settings rather than
 assuming port 8000, and uses oMLX’s loopback HTTP listener when public TLS is
@@ -74,10 +76,10 @@ Connection status and the read-only Check/Copy actions are grouped separately
 from Apply Override and Use Automatic. Invalid input, connection progress, and
 action errors appear beside the section that produced them.
 
-Press **⌘⌥H** to open Splash Control Help, where these controls are also
-documented. Help remains an offline split-view reference with semantic article
-sections, selectable command examples, body-text search, and a clear no-results
-recovery action.
+Press **⌘S** to toggle the model sidebar, **⌘⌥H** to open Splash Control Help,
+**⌘,** for Settings, or **⌘R** to refresh. Help remains an offline split-view
+reference with semantic article sections, selectable command examples,
+body-text search, and a clear no-results recovery action.
 
 ## Memory policy
 

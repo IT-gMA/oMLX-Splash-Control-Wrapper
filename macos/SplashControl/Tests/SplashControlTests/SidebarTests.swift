@@ -1,9 +1,17 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import SplashControl
 
 @MainActor
 struct SidebarTests {
+    @Test
+    func commandShortcutTogglesSidebarVisibility() {
+        #expect(SidebarShortcut.toggledVisibility(.all) == .detailOnly)
+        #expect(SidebarShortcut.toggledVisibility(.detailOnly) == .all)
+        #expect(SidebarShortcut.toggledVisibility(.doubleColumn) == .detailOnly)
+    }
+
     @Test
     func keepsNameOrderWhenAStatusChangesAndCombinesFilters() throws {
         func row(_ id: String, _ name: String, format: String, architecture: String,

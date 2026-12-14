@@ -1,19 +1,34 @@
 import AppKit
 import SwiftUI
 
+enum SidebarShortcut {
+    static func toggledVisibility(
+        _ visibility: NavigationSplitViewVisibility
+    ) -> NavigationSplitViewVisibility {
+        visibility == .detailOnly ? .all : .detailOnly
+    }
+}
+
 @main
 struct SplashControlApp: App {
     @StateObject private var model = DashboardModel()
+    @State private var sidebarVisibility: NavigationSplitViewVisibility = .all
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         WindowGroup {
-            ContentView(model: model)
+            ContentView(model: model, sidebarVisibility: $sidebarVisibility)
                 .frame(minWidth: 980, minHeight: 640)
         }
         .windowStyle(.automatic)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .sidebar) {
+                Button(sidebarVisibility == .detailOnly ? "Show Sidebar" : "Hide Sidebar") {
+                    sidebarVisibility = SidebarShortcut.toggledVisibility(sidebarVisibility)
+                }
+                .keyboardShortcut("s", modifiers: .command)
+            }
             CommandGroup(replacing: .appVisibility) {
                 Button("Hide Splash Control") { NSApp.hide(nil) }
                     .keyboardShortcut("h", modifiers: .command)
